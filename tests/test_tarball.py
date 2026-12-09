@@ -148,3 +148,27 @@ def test_af3_was_built_with_the_save_pde_patch(unpacked: Path, manifest: dict) -
     """No GPU needed: the patched flag parser's literal is in the binary (it once shipped unpatched)."""
     assert "0001-af3-save-pde.patch" in manifest["patches"]
     assert b"--save-pde" in (unpacked / "bin/cf-af3").read_bytes()
+
+
+def test_cubin_listing_covers_every_port_and_arch(tarball_path: Path, manifest: dict, tmp_path: Path) -> None:
+    """scripts/cubins.sh lists every port's cubins for every arch, and a tarball compares equal to its listing.
+
+    The listing is what a release publishes for rebuilds to be checked against.
+    """
+    script = ROOT / "scripts/cubins.sh"
+    listing = subprocess.check_output(["bash", str(script), str(tarball_path)], text=True)
+    rows = [line.split("  ", 1) for line in listing.splitlines()]
+    assert rows and all(re.fullmatch(r"[0-9a-f]{64}", sha) for sha, _ in rows)
+    names = [name for _, name in rows]
+    assert names == sorted(names)
+    for port in manifest["ports"]:
+        archs = {m.group(1) for name in names if (m := re.fullmatch(rf"cf-{port}/cf-{port}\.\d+\.sm_(\w+)\.cubin", name))}
+        expected = {"90a" if a == "90" else a for a in manifest["archs"]}
+        assert expected <= archs, f"cf-{port}: no cubin for {sorted(expected - archs)}"
+    saved = tmp_path / "listing.txt"
+    saved.write_text(listing)
+    same = subprocess.run(["bash", str(script), str(tarball_path), str(saved)], capture_output=True, text=True)
+    assert same.returncode == 0, same.stderr
+    saved.write_text(listing.replace(rows[0][0], "0" * 64, 1))
+    changed = subprocess.run(["bash", str(script), str(tarball_path), str(saved)], capture_output=True, text=True)
+    assert changed.returncode == 1 and "differs" in changed.stderr

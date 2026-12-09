@@ -11,7 +11,8 @@
 # 3. Every variant is built from this commit (a tarball already in dist/ from this commit is kept).
 # 4. pytest: the repository checks, every tarball's checks, and the GPU checks for each variant this
 #    machine's driver can run. A variant not run on a GPU here is named in the release notes.
-# 5. SHA256SUMS.txt, the tag v<VERSION>, and a GitHub release carrying the tarballs and the sums.
+# 5. SHA256SUMS.txt, each tarball's cubin listing (scripts/cubins.sh), the tag v<VERSION>, and a GitHub
+#    release carrying the tarballs, their listings and the sums.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 envs=""; dry_run=0
@@ -82,6 +83,13 @@ done
 
 # 5. Publish.
 (cd dist && sha256sum localfold-"$version"-*-"$platform".tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
+# Each tarball's GPU code, cubin by cubin: what a rebuild of this tag on another machine must match
+# (bash scripts/cubins.sh <rebuilt tarball> <listing>), since the tarballs' own checksums never can.
+for v in "${variants[@]}"; do
+  t="dist/localfold-$version-$v-$platform.tar.gz"
+  PATH="$envs/localfold-build-$v/bin:$PATH" bash scripts/cubins.sh "$t" > "$t.cubins.txt"
+  echo "$t: $(wc -l < "$t.cubins.txt") cubins listed"
+done
 notes="$(mktemp)"
 {
   awk -v v="$version" '$0 == "## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md
@@ -96,5 +104,5 @@ if [ "$dry_run" = 1 ]; then echo "dry run: not tagging or publishing $tag"; exit
 git tag -a "$tag" -m "localfold-binaries $version" "$commit"
 git push origin "$tag"
 gh release create "$tag" --title "$tag" --notes-file "$notes" --verify-tag \
-  dist/localfold-"$version"-*-"$platform".tar.gz dist/SHA256SUMS.txt
+  dist/localfold-"$version"-*-"$platform".tar.gz dist/localfold-"$version"-*-"$platform".tar.gz.cubins.txt dist/SHA256SUMS.txt
 echo "released $tag"

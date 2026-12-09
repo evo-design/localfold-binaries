@@ -23,7 +23,8 @@ A build is for the machine it runs on.
 
 Builds are reproducible in their GPU code: two machines building one commit write byte-identical cubins
 (`0002` compiles unsplit, and `build.sh` builds in the fixed `/tmp/localfold-binaries-build/`). The host code
-still differs, since nvcc names its temporary files by process ID.
+still differs, since nvcc names its temporary files by process ID, so each release publishes every tarball's
+cubin listing: `bash scripts/cubins.sh <your rebuild>.tar.gz <listing>` checks a rebuild of the tag against it.
 
 ```bash
 conda env create -f envs/build-cu126-linux-x86_64.yml -p <prefix> && conda activate <prefix>
