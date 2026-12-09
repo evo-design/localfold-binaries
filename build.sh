@@ -5,7 +5,7 @@
 #
 # Builds for this machine's platform (linux-x86_64 or linux-aarch64), inside that variant's toolchain
 # (envs/build-<variant>-<platform>.yml). The pinned colabfold-cuda checkout is copied to
-# build/<variant>-<platform>/src, every patch in patches/cuda/ is applied to the copy (the submodule
+# /tmp/localfold-binaries-build/<variant>-<platform>/src, every patch in patches/cuda/ is applied to the copy (the submodule
 # itself is never modified), and upstream's build.sh compiles it for every architecture the variant
 # lists for the platform. The result is dist/localfold-<version>-<variant>-<platform>.tar.gz, with a
 # manifest.json recording exactly what went into it.
@@ -46,7 +46,16 @@ if [ -n "$(git -C "$here" status --porcelain --untracked-files=no)" ]; then
 fi
 
 src="$here/colabfold-cuda"
-work="$here/build/$variant-$platform"
+# A fixed directory, the same on every machine, not one under this checkout: nvcc names a unit's
+# internal-linkage device symbols by a hash of the source file's real path (relax_lib's, in cf-af2), so the
+# same commit built from two checkouts would differ in those names. One build at a time per machine.
+fixed=/tmp/localfold-binaries-build
+work="$fixed/$variant-$platform"
+mkdir -p "$fixed" 2>/dev/null || true
+[ -w "$fixed" ] && { [ ! -e "$fixed/.lock" ] || [ -w "$fixed/.lock" ]; } \
+  || { echo "cannot write $fixed (another user's?): remove it, or build as its owner" >&2; exit 1; }
+exec 9>"$fixed/.lock"
+flock -n 9 || { echo "another localfold-binaries build is running on this machine ($fixed)" >&2; exit 1; }
 rm -rf "$work"; mkdir -p "$here/dist"
 bash "$here/scripts/stage_source.sh" "$work/src"
 

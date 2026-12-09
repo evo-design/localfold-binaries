@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: proto-tools <noreply@localhost>
+Date: Wed, 9 Dec 2026 16:00:00 -0800
+Subject: [PATCH] build: --split-compile 1, so the device code does not depend on
+ the build machine
+
+--split-compile 0 splits each module into one piece per available CPU thread and
+optimises the pieces apart, so the SASS (and its instruction counts) follows the
+build host's core count: two DGX Sparks building the same commit disagreed in 15 of
+60 cubins. With 1 they agree byte for byte, the build is no slower (the archs still
+compile in parallel, --threads 0), and folds and designs are byte-identical.
+---
+diff --git a/build.sh b/build.sh
+index 7da166c..2b2c846 100644
+--- a/build.sh
++++ b/build.sh
+@@ -172,9 +172,9 @@ for port in "${ports[@]}"; do
+   case "$port" in msap|bioemu2) others+=("$here/ef2/src/fp8tri.cu") ;; esac
+   # (af2 links omm's relax - AlphaFold2's amber relax, cf-af2 --relax - as a unit of its own)
+   [ "$port" != af2 ] || others+=("$here/omm/relax/relax_lib.cu")
+-  ( cd "$here/$port" && $prio nvcc -O1 -std=c++17 $archflags --split-compile 0 --default-stream per-thread $fast "${cupti[@]}" ${defines[@]+"${defines[@]}"} -c src/$port.cu \
++  ( cd "$here/$port" && $prio nvcc -O1 -std=c++17 $archflags --split-compile 1 --default-stream per-thread $fast "${cupti[@]}" ${defines[@]+"${defines[@]}"} -c src/$port.cu \
+       -o "$out.o" >> "$log" 2>&1 \
+-    && for x in ${others[@]+"${others[@]}"}; do $prio nvcc -O1 -std=c++17 $archflags --split-compile 0 --default-stream per-thread $fast "${cupti[@]}" \
++    && for x in ${others[@]+"${others[@]}"}; do $prio nvcc -O1 -std=c++17 $archflags --split-compile 1 --default-stream per-thread $fast "${cupti[@]}" \
+          ${defines[@]+"${defines[@]}"} -c "$x" -o "$out.$(basename "$x" .cu).o" >> "$log" 2>&1 || exit 1; done \
+     && until [ ${#link[@]} = 0 ] || [ "$(cat "$linkstamp" 2>/dev/null)" = "$linkwant" ]; do
+          [ "$(cat "$linkstamp" 2>/dev/null)" != failed ] || { echo "FAILED $port: no featuriser object" >> "$log"; exit 1; }
+-- 
+2.43.0
+

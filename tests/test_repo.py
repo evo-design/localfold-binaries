@@ -50,6 +50,24 @@ def test_every_patch_is_in_the_staged_tree(inside_repo: bool, tmp_path: Path) ->
         subprocess.run(["rm", "-rf", str(base)], check=True)
 
 
+def test_device_code_does_not_depend_on_the_build_machine(tmp_path: Path) -> None:
+    """Two machines building one commit get byte-identical cubins, which needs two things.
+
+    nvcc --split-compile 0 splits a module by the host's thread count (two DGX Sparks then disagreed in 15
+    of 60 cubins), so the staged build compiles unsplit; and nvcc hashes a source file's real path into its
+    internal-linkage symbols (relax_lib's, in cf-af2), so the build runs in one fixed directory.
+    """
+    dest = tmp_path / "src"
+    subprocess.run(["bash", str(ROOT / "scripts/stage_source.sh"), str(dest)], check=True, capture_output=True)
+    nvcc_lines = [line for line in (dest / "build.sh").read_text().splitlines() if re.search(r"\bnvcc -O", line)]
+    assert nvcc_lines, "upstream's compile lines moved: recheck patches/cuda/0002"
+    assert all("--split-compile 1" in line for line in nvcc_lines), nvcc_lines
+    assert not re.search(r"--split-compile (?!1\b)", (dest / "build.sh").read_text())
+    build = (ROOT / "build.sh").read_text()
+    assert re.search(r"^fixed=/[^$\s]+$", build, flags=re.M), "the build directory must be a fixed absolute path"
+    assert re.search(r'^work="\$fixed/\$variant-\$platform"$', build, flags=re.M)
+
+
 def test_patches_leave_the_shared_cpp_tree_alone() -> None:
     """cpp/ is shared byte for byte with colabfold-metal, so a CUDA-only patch must not touch it."""
     for patch in (ROOT / "patches/cuda").glob("*.patch"):
