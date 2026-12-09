@@ -23,7 +23,11 @@ conda env create -f envs/build-cu126.yml -p <prefix> && conda activate <prefix>
 bash build.sh cu126                                    # dist/localfold-<version>-cu126-linux-x86_64.tar.gz
 pytest tests                                           # pins and patches
 pytest tests --tarball=dist/<tarball>.tar.gz --gpu     # the tarball, then its binaries on this GPU
+bash release.sh --envs=<dir> [--dry-run]               # build, test and publish v<VERSION>, from this machine
 ```
+
+Releases are built and published locally; there is no CI. `release.sh` is the gate: a clean `main`, the
+pinned toolchains, every test tier, and a new version (a released tag is never rebuilt).
 
 ## Credit
 
