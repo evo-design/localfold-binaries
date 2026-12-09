@@ -115,12 +115,20 @@ def test_bundled_libstdcxx_covers_every_binary(unpacked: Path) -> None:
         assert want <= have, f"{elf.name} needs {sorted(want - have)}"
 
 
+def expected_sass(archs: list[str]) -> set[str]:
+    """What upstream's build.sh compiles each listed capability to: 90 always as sm_90a (its wgmma kernels)."""
+    return {"90a" if a == "90" else a for a in archs}
+
+
 def test_ports_carry_sass_for_every_listed_arch(unpacked: Path, manifest: dict) -> None:
-    """Native code for each card the variant lists, so no card JIT-compiles PTX on its first fold."""
+    """Native code for each card the variant lists (sm_100a too: the B200's tcgen05 kernels), and PTX of
+    the last, plain, for cards newer still."""
     for binary in (unpacked / "bin").iterdir():
-        listing = subprocess.check_output(["cuobjdump", "--list-elf", str(binary)], text=True)
-        found = {int(m) for m in re.findall(r"\.sm_(\d+)a?\.", listing)}
-        assert found == set(manifest["archs"]), f"{binary.name}: SASS for {sorted(found)}, want {manifest['archs']}"
+        elves = subprocess.check_output(["cuobjdump", "--list-elf", str(binary)], text=True)
+        found = set(re.findall(r"\.sm_(\d+a?)\.", elves))
+        assert found == expected_sass(manifest["archs"]), f"{binary.name}: SASS for {sorted(found)}"
+        ptx = subprocess.check_output(["cuobjdump", "--list-ptx", str(binary)], text=True)
+        assert set(re.findall(r"\.sm_(\d+a?)\.", ptx)) == {manifest["archs"][-1]}, f"{binary.name}: {ptx}"
 
 
 def test_af3_was_built_with_the_save_pde_patch(unpacked: Path, manifest: dict) -> None:

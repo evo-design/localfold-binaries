@@ -75,10 +75,20 @@ def test_variant_toolchain_pins_its_cuda(name: str, variants: dict[str, dict]) -
 def test_variants_are_well_formed(variants: dict[str, dict]) -> None:
     for name, spec in variants.items():
         assert set(spec) == {"cuda", "cublas", "min_driver", "archs", "ports"}, name
-        assert spec["archs"] == sorted(set(spec["archs"])) and min(spec["archs"]) >= 75, name
+        # Compute capabilities as upstream's build.sh takes them: "100a" is the arch-specific target.
+        numbers = [int(a.removesuffix("a")) for a in spec["archs"]]
+        assert all(re.fullmatch(r"\d+a?", a) for a in spec["archs"]), name
+        assert numbers == sorted(numbers) and min(numbers) >= 75 and len(set(spec["archs"])) == len(spec["archs"]), name
+        # The last is the PTX newer cards JIT from: plain, since arch-specific PTX runs on its own card only.
+        assert not spec["archs"][-1].endswith("a"), name
+        # Arch-specific code runs on its exact card only, so the family's plain target ships beside it
+        # (sm_100a alone would leave a B300, compute capability 10.3, nothing to run).
+        for a in spec["archs"]:
+            if a.endswith("a"):
+                assert a.removesuffix("a") in spec["archs"], f"{name}: {a} without {a[:-1]}"
         assert set(spec["ports"]) <= {"af3", "af2", "ef2", "bioemu2", "rfd4p", "msap", "mfold"}, name
         # Blackwell (sm_100, sm_120) needs CUDA 12.8, which needs driver 570.
-        if max(spec["archs"]) >= 100:
+        if max(numbers) >= 100:
             assert tuple(map(int, spec["cuda"].split("."))) >= (12, 8) and spec["min_driver"] >= 570, name
 
 
