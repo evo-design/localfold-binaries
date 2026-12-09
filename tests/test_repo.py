@@ -1,0 +1,84 @@
+"""Repository checks: what a release is built from is pinned, clean, and consistent."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT, git
+
+
+def test_submodules_are_checked_out_at_their_pins() -> None:
+    """A '+' (moved), '-' (not initialised) or 'U' (conflict) means the build would not use the pin."""
+    # (not git(): its strip() would eat the first line's status column)
+    status = subprocess.check_output(["git", "submodule", "status", "--recursive"], cwd=ROOT, text=True).splitlines()
+    assert {line.split()[1] for line in status} == {"colabfold-cuda", "colabfold-cuda/cpp"}
+    assert all(line.startswith(" ") for line in status), status
+
+
+def test_upstream_checkout_is_unmodified() -> None:
+    """Changes to upstream are patches in patches/cuda/, never edits in the submodule."""
+    assert git("-C", "colabfold-cuda", "status", "--porcelain", "--ignore-submodules=none") == ""
+
+
+def test_every_patch_applies_to_the_pin(tmp_path: Path) -> None:
+    """The same staging the build uses: every patch applies, in order, with no fuzz or offset."""
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/stage_source.sh"), str(tmp_path / "src")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not re.search(r"fuzz|offset|Hunk", result.stdout + result.stderr), result.stdout + result.stderr
+    patches = sorted(p.name for p in (ROOT / "patches/cuda").glob("*.patch"))
+    assert result.stdout.split() == [w for p in patches for w in ("applying", p)]
+
+
+def test_patches_leave_the_shared_cpp_tree_alone() -> None:
+    """cpp/ is shared byte for byte with colabfold-metal, so a CUDA-only patch must not touch it."""
+    for patch in (ROOT / "patches/cuda").glob("*.patch"):
+        touched = re.findall(r"^\+\+\+ b/(\S+)", patch.read_text(), flags=re.M)
+        assert touched, f"{patch.name} touches no file"
+        assert not [t for t in touched if t.startswith("cpp/")], f"{patch.name} edits cpp/: {touched}"
+
+
+@pytest.mark.parametrize("name", ["cu126", "cu128"])
+def test_variant_toolchain_pins_its_cuda(name: str, variants: dict[str, dict]) -> None:
+    """The env file's nvcc and cuBLAS are the variant's CUDA release, so the binaries need its driver, no newer."""
+    env = (ROOT / f"envs/build-{name}.yml").read_text()
+    cuda = variants[name]["cuda"]
+    for package in ("cuda-nvcc", "cuda-cudart-dev", "cuda-cupti-dev", "libcublas-dev", "cuda-cuobjdump"):
+        pin = re.search(rf"^\s+- {package}=(\S+)", env, flags=re.M)
+        assert pin, f"envs/build-{name}.yml does not pin {package}"
+        # (cuBLAS numbers its releases 12.<cuda minor>.x too)
+        assert pin.group(1).startswith(f"{cuda}."), f"{package}={pin.group(1)} is not CUDA {cuda}"
+    assert re.search(r"^\s+- sysroot_linux-64=2\.28$", env, flags=re.M), "glibc baseline must stay 2.28"
+
+
+def test_variants_are_well_formed(variants: dict[str, dict]) -> None:
+    for name, spec in variants.items():
+        assert set(spec) == {"cuda", "min_driver", "archs", "ports"}, name
+        assert spec["archs"] == sorted(set(spec["archs"])) and min(spec["archs"]) >= 75, name
+        assert set(spec["ports"]) <= {"af3", "af2", "ef2", "bioemu2", "rfd4p", "msap", "mfold"}, name
+        # Blackwell (sm_100, sm_120) needs CUDA 12.8, which needs driver 570.
+        if max(spec["archs"]) >= 100:
+            assert tuple(map(int, spec["cuda"].split("."))) >= (12, 8) and spec["min_driver"] >= 570, name
+
+
+def test_version_has_a_changelog_entry() -> None:
+    version = (ROOT / "VERSION").read_text().strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
+    first = re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), flags=re.M)
+    assert first and first.group(1) == version, "CHANGELOG.md's top entry must be VERSION"
+
+
+def test_changelog_records_the_current_pins() -> None:
+    """The top entry names the colabfold-cuda and colabfold-cpp commits it was built from."""
+    text = (ROOT / "CHANGELOG.md").read_text()
+    top = text.split("\n## ")[1]
+    for path in ("colabfold-cuda", "colabfold-cuda/cpp"):
+        sha = git("-C", path, "rev-parse", "HEAD")
+        assert sha[:12] in top, f"CHANGELOG.md's top entry does not name {path} at {sha[:12]}"

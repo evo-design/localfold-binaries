@@ -1,0 +1,13 @@
+# Build toolchain for the cu126 variant (NVIDIA driver 525-569). Every version is pinned:
+# changing one is a new release (see VERSION).
+name: localfold-build-cu126
+channels:
+  - conda-forge
+dependencies:
+  - cuda-nvcc=12.6.85
+  - cuda-cudart-dev=12.6.77
+  - cuda-cupti-dev=12.6.80
+  - libcublas-dev=12.6.4.1
+  - gxx=13.3.0
+  - sysroot_linux-64=2.28
+  - cuda-cuobjdump=12.6.77   # tests: which SASS a binary carries

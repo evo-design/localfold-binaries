@@ -1,0 +1,36 @@
+# localfold-binaries
+
+Prebuilt, pinned Linux builds of [LocalFold](https://github.com/sokrypton/localfold)'s native CUDA ports
+([`sokrypton/colabfold-cuda`](https://github.com/sokrypton/colabfold-cuda)), packaged as the optional
+`backend="localfold"` of [proto-tools](https://github.com/evo-design/proto-tools)' structure prediction and
+design tools. proto-tools downloads a release tarball and checks it against its SHA-256, so its users need
+neither `nvcc` nor a source build.
+
+This repository adds no models and no kernels of its own. It holds:
+
+- `colabfold-cuda/`: upstream, as a submodule at the pinned commit
+- `patches/cuda/`: the small changes proto-tools needs on top (`0001`: `cf-af3 --save-pde`)
+- `envs/`, `variants.json`: the pinned toolchain and the target GPUs for each variant
+- `build.sh`, `tests/`: the build and the tests that gate a release
+
+| Variant | NVIDIA driver | Compute capabilities |
+|---|---|---|
+| `cu126` | 525 or newer | 7.5, 8.0, 8.6, 8.9, 9.0 |
+| `cu128` | 570 or newer | the above plus 10.0, 12.0 (Blackwell) |
+
+```bash
+conda env create -f envs/build-cu126.yml -p <prefix> && conda activate <prefix>
+bash build.sh cu126                                    # dist/localfold-<version>-cu126-linux-x86_64.tar.gz
+pytest tests                                           # pins and patches
+pytest tests --tarball=dist/<tarball>.tar.gz --gpu     # the tarball, then its binaries on this GPU
+```
+
+## Credit
+
+The ports are the work of [Sergey Ovchinnikov](https://github.com/sokrypton), with LocalFold's other authors.
+Please credit them, and cite the publication of each model you run, as
+[colabfold-cuda's README](https://github.com/sokrypton/colabfold-cuda#credits-and-licence) asks. Their code is
+[Beerware](colabfold-cuda/LICENSE), and every tarball ships that notice. Model weights are not included or
+redistributed here. They download on first use and keep their own authors' terms (AlphaFold 3's are
+non-commercial only), listed in
+[colabfold-cuda's "Weights and their terms"](https://github.com/sokrypton/colabfold-cuda#weights-and-their-terms).

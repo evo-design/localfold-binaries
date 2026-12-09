@@ -1,0 +1,113 @@
+From 706172a39b4d3807751417994e8083f1ad65cb2c Mon Sep 17 00:00:00 2001
+From: proto-tools <noreply@localhost>
+Date: Wed, 9 Dec 2026 07:02:27 -0800
+Subject: [PATCH] af3: --save-pde writes the PDE matrix beside the PAE
+
+---
+ af3/README.md       |  1 +
+ af3/src/af3.cu      | 14 ++++++++------
+ af3/src/sampler.cuh |  2 ++
+ 3 files changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/af3/README.md b/af3/README.md
+index c317f58..77ab2f3 100644
+--- a/af3/README.md
++++ b/af3/README.md
+@@ -143,6 +143,7 @@ than fetched. Folds are byte-identical either way.
+ | `--motif=<file>`, `--motif-until=<A>` | | motif inpainting: at each diffusion step the listed atoms are placed at their target coordinates, fitted rigidly so the motif keeps its shape and the fold chooses where it sits. Lines `<token> <atom> <x> <y> <z>` (a token 0-based, or `-<asym id>` for a whole chain), three at least. `--motif-until` stops it below that noise level |
+ | `--frames=<dir>` | | write every intermediate result as it lands (see [Output](#output)) |
+ | `--save-embeddings`, `--save-distogram` | | write what AlphaFold 3's flags of the same names write (see [Output](#output)) |
++| `--save-pde` | | add the predicted distance error matrix (`pde`, tokens x tokens, angstroms) to `<stem>_confidences.json` |
+ | `--exact` | | float32 throughout; slower. The default fast path stores in f16/bf16 on the tensor cores and accumulates in float32 |
+ | `--no-fp8` | | on a card with FP8 (compute capability 8.9 and up: L4, RTX, Blackwell; not Hopper, where the FP8 forms measured slower and are off), skip the FP8 matrix products, an approximation, and fold as an A100 does. Elsewhere it changes nothing |
+ | `--gpus=N\|all` | 1 | one fold split across several GPUs. Not with `--serve`, `--frames`, `--save-*` or `--recycle-tolerance`, nor with `chai1` or `opendde` |
+diff --git a/af3/src/af3.cu b/af3/src/af3.cu
+index 03d46a8..601f327 100644
+--- a/af3/src/af3.cu
++++ b/af3/src/af3.cu
+@@ -135,7 +135,7 @@ static int foldMain(int argc, char** argv) {
+   DiffusionOptions diffusion;     // --schedule=geometric, --update=exponential, --no-churn (sampler.cuh)
+   // --af3-defaults: AlphaFold 3's own run_alphafold.py settings - 10 recycles (11 trunk passes) and
+   // 5 diffusion samples - where the command does not set them; the plain defaults are the page's
+-  bool af3Defaults = false, modelDefaults = false, saveEmbeddings = false, saveDistogram = false;
++  bool af3Defaults = false, modelDefaults = false, saveEmbeddings = false, saveDistogram = false, savePde = false;
+   uint64_t seed = 42; std::string out = "fold.pdb", bundleDir, family, seedsArg, framesDir, esmBundle;
+   bool waitInput = false;   // start up (CUDA, the weights on the device) while the input is still being exported
+   bool waitForever = false; // ...for as long as it takes: --wait-input=0, which the standalone mode passes - its featuriser
+@@ -167,6 +167,7 @@ static int foldMain(int argc, char** argv) {
+     else if (!strncmp(argv[i], "--frames=", 9)) framesDir = argv[i] + 9;   // each step's prediction, streamed (FrameStreamer)
+     else if (!strcmp(argv[i], "--save-embeddings")) saveEmbeddings = true;
+     else if (!strcmp(argv[i], "--save-distogram")) saveDistogram = true;
++    else if (!strcmp(argv[i], "--save-pde")) savePde = true;   // the PDE matrix into <stem>_confidences.json
+     else if (!strncmp(argv[i], "--seed=", 7)) seed = strtoull(argv[i] + 7, nullptr, 10);
+     else if (!strncmp(argv[i], "--seeds=", 8)) seedsArg = argv[i] + 8;
+     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
+@@ -1175,13 +1176,13 @@ static int foldMain(int argc, char** argv) {
+         d->path = out == "/dev/null" ? out : stem + tag + ext;
+       }
+       SampleDone* dp = d.get(); done.push_back(std::move(d));
+-      hostWork.push_back(std::async(std::launch::async, [dp, many, n = t.n, dense, &contact] {
++      hostWork.push_back(std::async(std::launch::async, [dp, many, n = t.n, dense, &contact, savePde] {
+         dp->ss = structureScores(dp->xk);              // AF3's clash and disorder terms, this sample's
+         dp->score = rankingScore(dp->ck.ptm, dp->ck.iptm, dp->ss);
+         if (!many) return;
+         auto order = writeStructure(dp->path, dp->xk, dp->ck.plddt.data());
+         if (dp->path != "/dev/null")
+-          writeConfidences(dp->path, order, n, dense, dp->ck.plddt, dp->ck.pae, dp->ck.tmTerm, contact, dp->ck.ptm,
++          writeConfidences(dp->path, order, n, dense, dp->ck.plddt, dp->ck.pae, savePde ? &dp->ck.pde : nullptr, dp->ck.tmTerm, contact, dp->ck.ptm,
+                            dp->ck.iptm, dp->score, dp->ck.meanPlddt, dp->ss.clash, dp->ss.disordered);
+       }));
+     }
+@@ -1221,7 +1222,7 @@ static int foldMain(int argc, char** argv) {
+     auto f3 = f2;
+     if (lastGroup) {      // (the fold's outputs, once its every seed has run)
+     auto order = writeStructure(out, x, conf.plddt.data());     // per-atom pLDDT in the B-factor column
+-    if (out != "/dev/null") writeConfidences(out, order, t.n, dense, conf.plddt, conf.pae, conf.tmTerm, bestContact, conf.ptm,
++    if (out != "/dev/null") writeConfidences(out, order, t.n, dense, conf.plddt, conf.pae, savePde ? &conf.pde : nullptr, conf.tmTerm, bestContact, conf.ptm,
+                                              conf.iptm, bestScore, conf.meanPlddt, bestSS.clash, bestSS.disordered);
+     if (many) printf("  best: seed %llu sample %d\n", (unsigned long long)bestSeed, best);
+     if (STAGES) {
+@@ -1258,13 +1259,13 @@ static int foldMain(int argc, char** argv) {
+     // though they were not there
+     const int steps0 = steps, recycles0 = recycles, samples0 = samples;
+     const double sigmaMax0 = SAMPLER_SIGMA_MAX, tolerance0 = recycleTolerance; const DiffusionOptions diffusion0 = diffusion;
+-    const bool embeddings0 = saveEmbeddings, distogram0 = saveDistogram, secondOrder0 = CHAI_SECOND_ORDER;
++    const bool embeddings0 = saveEmbeddings, distogram0 = saveDistogram, pde0 = savePde, secondOrder0 = CHAI_SECOND_ORDER;
+     const std::string msaDraw0 = MSA_DRAW;
+     serveJobs(serveDir, "af3", [&](const std::string& input, const std::vector<std::string>& flags) {
+       steps = steps0; recycles = recycles0; samples = samples0; out = "fold.pdb"; SAMPLER_SIGMA_MAX = sigmaMax0;
+       MSA_DRAW = msaDraw0;
+       diffusion = diffusion0; recycleTolerance = tolerance0;
+-      saveEmbeddings = embeddings0; saveDistogram = distogram0; CHAI_SECOND_ORDER = secondOrder0;
++      saveEmbeddings = embeddings0; saveDistogram = distogram0; savePde = pde0; CHAI_SECOND_ORDER = secondOrder0;
+       framesDir.clear();
+       bool jobSeed = false, jobDefaults = false, jobModelDefaults = false, setR = false, setS = false, setSteps = false; seed = seedArg; seedsArg = seedsArg0;
+       for (auto& f : flags) {
+@@ -1283,6 +1284,7 @@ static int foldMain(int argc, char** argv) {
+         else if (!f.compare(0, 20, "--recycle-tolerance=")) recycleTolerance = atof(f.c_str() + 20);
+         else if (f == "--save-embeddings") saveEmbeddings = true;
+         else if (f == "--save-distogram") saveDistogram = true;
++        else if (f == "--save-pde") savePde = true;
+         else if (f == "--chai-second-order") CHAI_SECOND_ORDER = true;
+         else if (f == "--fold") {}
+         else if (f == "--fast" || f == "--exact") {
+diff --git a/af3/src/sampler.cuh b/af3/src/sampler.cuh
+index 8cbf958..3fa848a 100644
+--- a/af3/src/sampler.cuh
++++ b/af3/src/sampler.cuh
+@@ -657,6 +657,7 @@ struct FrameStreamer {
+ // TM ones reduced from the head's per-pair TM term (shared/heads/tm-score.js)
+ inline void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& order, int n, int dense,
+                              const std::vector<float>& plddt, const std::vector<float>& pae,
++                             const std::vector<float>* pde,   // (--save-pde: written beside the PAE; null leaves the file as it was)
+                              const std::vector<float>& tmTerm, const std::vector<float>& contact,
+                              double ptm, double iptm, double ranking, double meanPlddt,
+                              bool hasClash, double fractionDisordered) {
+@@ -690,6 +691,7 @@ inline void writeConfidences(const std::string& pdbPath, const std::vector<size_
+   j += "],\n";
+   if (!contact.empty()) { j += " \"contact_probs\": "; matrix(contact); j += ",\n"; }
+   j += " \"pae\": "; matrix(pae);
++  if (pde) { j += ",\n \"pde\": "; matrix(*pde); }
+   j += ",\n \"token_chain_ids\": [";
+   for (int i = 0; i < n; ++i) { if (i) j += ", "; j += "\"" + chainId(asym[i]) + "\""; }
+   j += "],\n \"token_res_ids\": [";
