@@ -15,4 +15,8 @@ dependencies:
   - libstdcxx=16.2.0
   - libgcc=16.2.0
   - patchelf=0.19.3
+  # The test run's own tools, so a release's checks do not depend on the host's.
+  - python=3.12.16
+  - pytest=9.2.0
+  - binutils=2.46.1
   - cuda-cuobjdump=12.6.77   # tests: which SASS a binary carries

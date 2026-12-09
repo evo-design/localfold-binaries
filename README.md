@@ -21,11 +21,15 @@ This repository adds no models and no kernels of its own. It holds:
 Compute capabilities as native code; 9.0 and 10.0 also carry their arch-specific `sm_90a` / `sm_100a` kernels.
 A build is for the machine it runs on.
 
+Builds are reproducible in their GPU code: two machines building one commit write byte-identical cubins
+(`0002` compiles unsplit, and `build.sh` builds in the fixed `/tmp/localfold-binaries-build/`). The host code
+still differs, since nvcc names its temporary files by process ID.
+
 ```bash
 conda env create -f envs/build-cu126-linux-x86_64.yml -p <prefix> && conda activate <prefix>
 bash build.sh cu126                                    # dist/localfold-<version>-cu126-linux-x86_64.tar.gz
-pytest tests                                           # pins and patches
-pytest tests --tarball=dist/<tarball>.tar.gz --gpu     # the tarball, then its binaries on this GPU
+python -m pytest tests                                 # pins and patches (the env's pinned pytest)
+python -m pytest tests --tarball=dist/<tarball>.tar.gz --gpu   # the tarball, then its binaries on this GPU
 bash release.sh --envs=<dir> [--dry-run]               # build, test and publish v<VERSION>, from this machine
 ```
 

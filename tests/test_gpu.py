@@ -139,3 +139,19 @@ def test_port_folds(port: str, site: Path, weights_dir: Path, tmp_path: Path) ->
     assert len({line[22:26] for line in atoms}) == len(SEQUENCE)
     plddt = [float(line[60:66]) for line in atoms]
     assert all(0 <= v <= 100 for v in plddt) and max(plddt) > 0
+
+
+def test_rfd4p_designs_the_job_twice_alike(site: Path, weights_dir: Path, tmp_path: Path) -> None:
+    """RFD4-Proteina designs upstream's gate-fold job (helix, loop, helix: 24 + 5 + 24 residues), and the
+    same seed designs the same backbone. The first run fetches the int8 bundle (about 470 MB)."""
+    job = tmp_path / "job.json"
+    job.write_text(json.dumps({"contig": "h1:24-24P,l1:5-5P,h2:24-24P", "nsteps": 60, "recycleSchedule": "low"}))
+    cf_rfd4p = site / "localfold/bin/cf-rfd4p"
+    for k in (1, 2):
+        run(cf_rfd4p, f"--job={job}", "--seed=7", f"--out=design{k}.pdb", f"--work-dir={tmp_path / f'work{k}'}",
+            cwd=tmp_path, weights_dir=weights_dir)
+    atoms = [line for line in (tmp_path / "design1.pdb").read_text().splitlines() if line.startswith("ATOM")]
+    ca = [line for line in atoms if line[12:16].strip() == "CA"]
+    assert len(ca) == 53, f"{len(ca)} residues"
+    assert all(math.isfinite(float(line[30 + 8 * i:38 + 8 * i])) for line in atoms for i in range(3))
+    assert (tmp_path / "design1.pdb").read_bytes() == (tmp_path / "design2.pdb").read_bytes()

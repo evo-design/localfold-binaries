@@ -69,14 +69,14 @@ done
 
 # 4. The gate.
 driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1)"
-python3 -m pytest tests/test_repo.py -q -p no:cacheprovider
+"$envs/localfold-build-${variants[0]}/bin/python" -m pytest tests/test_repo.py -q -p no:cacheprovider
 untested=()
 for v in "${variants[@]}"; do
   tarball="dist/localfold-$version-$v-$platform.tar.gz"
   min_driver="$(python3 -c "import json; print(json.load(open('variants.json'))['variants']['$v']['min_driver'])")"
   gpu=(); if [ -n "$driver" ] && [ "$driver" -ge "$min_driver" ]; then gpu=(--gpu); else untested+=("$v"); fi
   echo "$v: tarball checks${gpu[*]:+ and GPU checks}"
-  PATH="$envs/localfold-build-$v/bin:$PATH" python3 -m pytest tests -q -p no:cacheprovider \
+  PATH="$envs/localfold-build-$v/bin:$PATH" "$envs/localfold-build-$v/bin/python" -m pytest tests -q -p no:cacheprovider \
     --basetemp="build/release-$v" --tarball="$tarball" ${gpu[@]+"${gpu[@]}"}
 done
 
