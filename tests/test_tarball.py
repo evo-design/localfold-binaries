@@ -124,8 +124,15 @@ def test_ports_carry_sass_for_every_listed_arch(unpacked: Path, manifest: dict) 
     """Native code for each card the variant lists (sm_100a too: the B200's tcgen05 kernels), and PTX of
     the last, plain, for cards newer still."""
     for binary in (unpacked / "bin").iterdir():
-        elves = subprocess.check_output(["cuobjdump", "--list-elf", str(binary)], text=True)
-        found = set(re.findall(r"\.sm_(\d+a?)\.", elves))
+        # Count a cubin only if it holds kernels: each link also leaves an empty device-link stub per
+        # architecture, the one for 9.0 as plain sm_90 beside the sm_90a code.
+        usage = subprocess.check_output(["cuobjdump", "-res-usage", str(binary)], text=True)
+        found = {
+            arch
+            for block in usage.split("Fatbin elf code:")
+            if (m := re.search(r"arch = sm_(\d+a?)\b", block)) and re.search(r"^\s*Function ", block, flags=re.M)
+            for arch in [m.group(1)]
+        }
         assert found == expected_sass(manifest["archs"]), f"{binary.name}: SASS for {sorted(found)}"
         ptx = subprocess.check_output(["cuobjdump", "--list-ptx", str(binary)], text=True)
         assert set(re.findall(r"\.sm_(\d+a?)\.", ptx)) == {manifest["archs"][-1]}, f"{binary.name}: {ptx}"
