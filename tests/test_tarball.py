@@ -188,8 +188,14 @@ def test_bundled_libzstd_has_what_the_ports_dlopen(unpacked: Path) -> None:
         assert re.search(rf"\s{symbol}$", exported, flags=re.M), f"libzstd.so.1 does not export {symbol}"
 
 
+# A user's or a cluster's path, on any machine: what no tarball may carry. conda-forge's own build paths
+# (/home/conda/feedstock_root/..., in the bundled libstdc++ and libgcc_s) name no one and are allowed.
+PERSONAL_PATH = re.compile(rb"/(?:home/(?!conda/feedstock_root/)[\w.-]+|Users/[\w.-]+|scratch/users|scratch/groups|oak/stanford|raid/projects|large_storage|mnt/home)\b[^\x00\s\"',]*")
+
+
 def test_carries_no_path_from_the_build_machine(unpacked: Path) -> None:
-    """No file names this machine's home, toolchain prefix or checkout (a release is built where its tests run).
+    """No file names a user's or cluster's path: this machine's home, toolchain prefix or checkout, or any
+    PERSONAL_PATH (a release is built where its tests run, so the first catches what the second misses).
 
     nvlink records its -L paths in the fatbin for sm_100 and newer, so build.sh runs the toolchain through
     the fixed /tmp/localfold-binaries-build/toolchain-<variant>-<platform>; those must be the only ones.
@@ -201,6 +207,8 @@ def test_carries_no_path_from_the_build_machine(unpacked: Path) -> None:
             data = path.read_bytes()
             found = sorted(p.decode() for p in machine if p in data)
             assert not found, f"{path.relative_to(unpacked)} carries {found}"
+            personal = sorted({m.decode() for m in PERSONAL_PATH.findall(data)})
+            assert not personal, f"{path.relative_to(unpacked)} carries {personal[:5]}"
             for flags in re.findall(rb"-L (\S+) -cpu-arch", data):
                 for where in flags.decode().split(","):
                     assert where.startswith("/tmp/localfold-binaries-build/toolchain-"), f"{path.name}: -L {where}"

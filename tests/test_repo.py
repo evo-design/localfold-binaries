@@ -153,3 +153,21 @@ def test_changelog_records_the_current_pins() -> None:
     for path in ("colabfold-cuda", "colabfold-cuda/cpp"):
         sha = git("-C", path, "rev-parse", "HEAD")
         assert sha[:12] in top, f"CHANGELOG.md's top entry does not name {path} at {sha[:12]}"
+
+
+def test_tracked_files_name_no_user_or_cluster_path() -> None:
+    """The repository is public: no tracked file (the submodules aside) names a user's home or a cluster path."""
+    from test_tarball import PERSONAL_PATH
+
+    files = git("ls-files").splitlines()
+    for name in files:
+        path = ROOT / name
+        if path.is_file() and not path.is_symlink():
+            found = sorted({m.decode() for m in PERSONAL_PATH.findall(path.read_bytes())})
+            assert not found, f"{name} names {found[:5]}"
+
+
+def test_changelog_top_entry_is_written() -> None:
+    """scripts/bump.sh leaves a TODO in the new entry; a release says what changed."""
+    top = (ROOT / "CHANGELOG.md").read_text().split("\n## ")[1]
+    assert "TODO" not in top, "fill in CHANGELOG.md's top entry (scripts/bump.sh left a TODO)"
