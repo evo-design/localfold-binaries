@@ -35,7 +35,9 @@ bash release.sh --envs=<dir> [--dry-run]               # build, test and publish
 ```
 
 Releases are built and published locally; there is no CI. `release.sh` is the gate: a clean `main`, the
-pinned toolchains, every test tier, and a new version (a released tag is never rebuilt).
+pinned toolchains, every test tier, and a new version (a released tag is never rebuilt). Each platform is
+built on a machine of its own: the first publishes the release, and each other joins it from a checkout of
+the tag with `release.sh --add-platform`, which adds only a platform the release does not have yet.
 
 ## Credit
 

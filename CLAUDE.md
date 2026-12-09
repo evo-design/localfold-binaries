@@ -17,6 +17,10 @@ bash release.sh --envs=<dir holding localfold-build-<variant>>   # build, test, 
   applies, and runs the repo tests. It commits nothing.
 - `release.sh` refuses unless `main` is clean and pushed, each toolchain matches its `envs/*.yml` exactly, and
   `v<VERSION>` is new. It runs every test tier (the GPU tier where the driver allows) before it tags anything.
+- Another platform joins a published release from a machine of that platform, at the tag, with main's script:
+  `git checkout v<X.Y.Z> && git show origin/main:release.sh > /tmp/release.sh && bash /tmp/release.sh --envs=<dir> --add-platform`
+  (`--dry-run` first). It uploads that platform's tarballs, listings and sums and appends its provenance line
+  to the notes; it refuses a platform the release already has.
 - Toolchains: `conda env create -f envs/build-<variant>-<platform>.yml -p <dir>/localfold-build-<variant>`.
 
 ## Patches
