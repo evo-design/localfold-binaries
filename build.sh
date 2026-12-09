@@ -56,6 +56,13 @@ mkdir -p "$fixed" 2>/dev/null || true
   || { echo "cannot write $fixed (another user's?): remove it, or build as its owner" >&2; exit 1; }
 exec 9>"$fixed/.lock"
 flock -n 9 || { echo "another localfold-binaries build is running on this machine ($fixed)" >&2; exit 1; }
+# The toolchain through a fixed path too: for sm_100 and newer, nvlink records its command line in the
+# fatbin, -L paths that nvcc derives from the path it was run as (it does not resolve symlinks). Run from the
+# env's own prefix, every tarball would carry the build machine's path, user name and all.
+toolchain="$fixed/toolchain-$variant-$platform"
+ln -sfn "$(cd "$(dirname "$(command -v nvcc)")/.." && pwd -P)" "$toolchain"
+export PATH="$toolchain/bin:$PATH"
+[ "$(command -v nvcc)" = "$toolchain/bin/nvcc" ] || { echo "nvcc is not $toolchain/bin/nvcc" >&2; exit 1; }
 rm -rf "$work"; mkdir -p "$here/dist"
 bash "$here/scripts/stage_source.sh" "$work/src"
 

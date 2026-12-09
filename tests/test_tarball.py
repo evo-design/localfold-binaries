@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,3 +186,21 @@ def test_bundled_libzstd_has_what_the_ports_dlopen(unpacked: Path) -> None:
     for symbol in ("ZSTD_createDStream", "ZSTD_initDStream", "ZSTD_decompressStream", "ZSTD_isError",
                    "ZSTD_getErrorName", "ZSTD_freeDStream", "ZSTD_decompress", "ZSTD_getFrameContentSize"):
         assert re.search(rf"\s{symbol}$", exported, flags=re.M), f"libzstd.so.1 does not export {symbol}"
+
+
+def test_carries_no_path_from_the_build_machine(unpacked: Path) -> None:
+    """No file names this machine's home, toolchain prefix or checkout (a release is built where its tests run).
+
+    nvlink records its -L paths in the fatbin for sm_100 and newer, so build.sh runs the toolchain through
+    the fixed /tmp/localfold-binaries-build/toolchain-<variant>-<platform>; those must be the only ones.
+    """
+    machine = {str(Path.home()), sys.prefix, os.path.realpath(sys.prefix), str(ROOT), os.path.realpath(ROOT)}
+    machine = {p.encode() for p in machine if len(p) > 4}
+    for path in unpacked.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            data = path.read_bytes()
+            found = sorted(p.decode() for p in machine if p in data)
+            assert not found, f"{path.relative_to(unpacked)} carries {found}"
+            for flags in re.findall(rb"-L (\S+) -cpu-arch", data):
+                for where in flags.decode().split(","):
+                    assert where.startswith("/tmp/localfold-binaries-build/toolchain-"), f"{path.name}: -L {where}"

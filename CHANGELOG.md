@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- colabfold-cuda `d136a12e8f5b`, colabfold-cpp `cd05bd71cca1` (unchanged)
+- `build.sh` runs the toolchain through the fixed `/tmp/localfold-binaries-build/toolchain-<variant>-<platform>`: for `sm_100` and newer, nvlink records its `-L` paths in the fatbin, so 0.1.0's `cu128` binaries carried the build machine's toolchain path. A tarball test now rejects any path from the build machine.
+
 ## 0.1.0
 
 - colabfold-cuda `d136a12e8f5b`, colabfold-cpp `cd05bd71cca1`
