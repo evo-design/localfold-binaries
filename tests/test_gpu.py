@@ -32,7 +32,7 @@ def site(unpacked: Path, manifest: dict) -> Path:
     assert platform.machine() == machine, f"a {manifest['platform']} tarball cannot run on {platform.machine()}"
     site = unpacked.parent
     subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--target", str(site),
+        [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--no-cache-dir", "--target", str(site),
          f"nvidia-cublas-cu12=={manifest['cublas']}"],
         check=True,
     )
