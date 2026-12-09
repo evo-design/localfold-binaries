@@ -121,3 +121,9 @@ def test_ports_carry_sass_for_every_listed_arch(unpacked: Path, manifest: dict) 
         listing = subprocess.check_output(["cuobjdump", "--list-elf", str(binary)], text=True)
         found = {int(m) for m in re.findall(r"\.sm_(\d+)a?\.", listing)}
         assert found == set(manifest["archs"]), f"{binary.name}: SASS for {sorted(found)}, want {manifest['archs']}"
+
+
+def test_af3_was_built_with_the_save_pde_patch(unpacked: Path, manifest: dict) -> None:
+    """No GPU needed: the patched flag parser's literal is in the binary (it once shipped unpatched)."""
+    assert "0001-af3-save-pde.patch" in manifest["patches"]
+    assert b"--save-pde" in (unpacked / "bin/cf-af3").read_bytes()
