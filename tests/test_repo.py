@@ -24,17 +24,29 @@ def test_upstream_checkout_is_unmodified() -> None:
     assert git("-C", "colabfold-cuda", "status", "--porcelain", "--ignore-submodules=none") == ""
 
 
-def test_every_patch_applies_to_the_pin(tmp_path: Path) -> None:
-    """The same staging the build uses: every patch applies, in order, with no fuzz or offset."""
+@pytest.mark.parametrize("inside_repo", [False, True], ids=["outside-repo", "inside-repo"])
+def test_every_patch_is_in_the_staged_tree(inside_repo: bool, tmp_path: Path) -> None:
+    """The same staging the build uses. Every patch's added lines must be in the staged files.
+
+    Checked against the files, not the script's messages: staged under build/ (inside this repository),
+    git apply once skipped every file and still exited 0.
+    """
+    base = ROOT / "build" / "test-stage" if inside_repo else tmp_path
+    dest = base / "src"
+    subprocess.run(["rm", "-rf", str(dest)], check=True)
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/stage_source.sh"), str(tmp_path / "src")],
-        capture_output=True,
-        text=True,
+        ["bash", str(ROOT / "scripts/stage_source.sh"), str(dest)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert not re.search(r"fuzz|offset|Hunk", result.stdout + result.stderr), result.stdout + result.stderr
-    patches = sorted(p.name for p in (ROOT / "patches/cuda").glob("*.patch"))
-    assert result.stdout.split() == [w for p in patches for w in ("applying", p)]
+    for patch in sorted((ROOT / "patches/cuda").glob("*.patch")):
+        for path, body in re.findall(r"^\+\+\+ b/(\S+)\n(.*?)(?=^diff --git|\Z)", patch.read_text(), flags=re.M | re.S):
+            staged = (dest / path).read_text()
+            added = [line[1:] for line in body.splitlines() if line.startswith("+")]
+            assert added, f"{patch.name}: no lines added to {path}"
+            missing = [line for line in added if line not in staged]
+            assert not missing, f"{patch.name} is not in the staged {path}: {missing[:3]}"
+    if inside_repo:
+        subprocess.run(["rm", "-rf", str(base)], check=True)
 
 
 def test_patches_leave_the_shared_cpp_tree_alone() -> None:
