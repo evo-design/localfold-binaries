@@ -90,7 +90,7 @@ def dynamic(elf: Path) -> tuple[set[str], str | None, str | None]:
 
 def test_every_library_is_glibc_bundled_or_cublas(unpacked: Path, manifest: dict) -> None:
     bundled = {p.name for p in (unpacked / "lib").iterdir()}
-    assert bundled == {"libstdc++.so.6", "libgcc_s.so.1"}
+    assert bundled == {"libstdc++.so.6", "libgcc_s.so.1", "libzstd.so.1"}
     host = GLIBC_LIBRARIES | {LOADER[manifest["platform"]]}
     for elf in elf_files(unpacked):
         needed, _, _ = dynamic(elf)
@@ -172,3 +172,15 @@ def test_cubin_listing_covers_every_port_and_arch(tarball_path: Path, manifest: 
     saved.write_text(listing.replace(rows[0][0], "0" * 64, 1))
     changed = subprocess.run(["bash", str(script), str(tarball_path), str(saved)], capture_output=True, text=True)
     assert changed.returncode == 1 and "differs" in changed.stderr
+
+
+def test_bundled_libzstd_has_what_the_ports_dlopen(unpacked: Path) -> None:
+    """The ports dlopen libzstd.so.1 for af3-any-model's *.bin.zst weights (af3/src/common.cuh) and bcif.zst
+    inputs (cpp/featurise/zstd.h), and look up these symbols; a host libzstd is never needed."""
+    lib = unpacked / "lib/libzstd.so.1"
+    soname = re.search(r"SONAME\s+(\S+)", subprocess.check_output(["objdump", "-p", str(lib)], text=True))
+    assert soname and soname.group(1) == "libzstd.so.1"
+    exported = subprocess.check_output(["objdump", "-T", str(lib)], text=True)
+    for symbol in ("ZSTD_createDStream", "ZSTD_initDStream", "ZSTD_decompressStream", "ZSTD_isError",
+                   "ZSTD_getErrorName", "ZSTD_freeDStream", "ZSTD_decompress", "ZSTD_getFrameContentSize"):
+        assert re.search(rf"\s{symbol}$", exported, flags=re.M), f"libzstd.so.1 does not export {symbol}"

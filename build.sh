@@ -77,6 +77,9 @@ cp "$src/LICENSE" "$stage/LICENSE"
 # here also drops the build environment's own lib/, which the conda linker adds.
 toolchain_lib="$(cd "$(dirname "$(command -v nvcc)")/../lib" && pwd)"
 cp -L "$toolchain_lib/libstdc++.so.6" "$toolchain_lib/libgcc_s.so.1" "$stage/lib/"
+# ...and libzstd, which the ports dlopen to decompress af3-any-model's *.bin.zst weights on first use: a
+# dlopen from cf-* searches its DT_RPATH, lib/ first, so no host libzstd is needed.
+cp -L "$toolchain_lib/libzstd.so.1" "$stage/lib/"
 for elf in "$stage"/bin/cf-*; do
   patchelf --force-rpath --set-rpath '$ORIGIN/../lib:$ORIGIN/../../nvidia/cublas/lib' "$elf"
 done

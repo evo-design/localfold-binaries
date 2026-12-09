@@ -14,6 +14,9 @@ dependencies:
   # binaries at it: g++ 13's code needs a newer libstdc++ than RHEL 8 or Ubuntu 22.04 ship.
   - libstdcxx=16.2.0
   - libgcc=16.2.0
+  # libzstd, bundled in lib/ too: the ports dlopen("libzstd.so.1") to read af3-any-model's *.bin.zst weights,
+  # and a dlopen searches the caller's DT_RPATH first, so the binaries find this one on any host.
+  - zstd=1.5.7
   - patchelf=0.19.3
   # The test run's own tools, so a release's checks do not depend on the host's.
   - python=3.12.16

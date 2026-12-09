@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import platform
 import subprocess
 import sys
@@ -155,3 +157,36 @@ def test_rfd4p_designs_the_job_twice_alike(site: Path, weights_dir: Path, tmp_pa
     assert len(ca) == 53, f"{len(ca)} residues"
     assert all(math.isfinite(float(line[30 + 8 * i:38 + 8 * i])) for line in atoms for i in range(3))
     assert (tmp_path / "design1.pdb").read_bytes() == (tmp_path / "design2.pdb").read_bytes()
+
+
+def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
+    site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path
+) -> None:
+    """af3-any-model's *.bin.zst weights are decompressed on first use through dlopen("libzstd.so.1"), which
+    must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy.
+
+    A fresh weights directory holds links to the cached blob, so this run decompresses it again.
+    """
+    cached = weights_dir / "af3am-boltz2"
+    blobs = sorted(cached.glob("*.bin.zst"))
+    assert blobs, f"no Boltz-2 blob in {cached} (af3_cold downloads it)"
+    fresh = tmp_path / "weights"
+    for entry in weights_dir.iterdir():
+        if entry.name != cached.name:
+            (fresh / entry.name).parent.mkdir(parents=True, exist_ok=True)
+            (fresh / entry.name).symlink_to(entry)
+    (fresh / cached.name).mkdir(parents=True)
+    for entry in cached.iterdir():
+        if not entry.name.endswith(".raw") and entry.name != ".fetch.lock":
+            (fresh / cached.name / entry.name).symlink_to(entry)
+    env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"} | {"LD_DEBUG": "libs"}
+    result = subprocess.run(
+        [str(site / "localfold/bin/cf-af3"), *AF3_FLAGS, "--out=fresh.pdb", f"--weights-dir={fresh}"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=1800, env=env,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert any(p.is_dir() for p in (fresh / cached.name).glob("*.bin.zst.raw")), "the blob was not decompressed"
+    loaded = set(re.findall(r"calling init: (\S*libzstd\.so[.\d]*)", result.stderr))
+    assert loaded, "libzstd was never loaded"
+    assert {os.path.realpath(p) for p in loaded} == {os.path.realpath(site / "localfold/lib/libzstd.so.1")}, loaded
+    assert (tmp_path / "fresh.pdb").read_bytes() == af3_cold["plain"]["structure"]
