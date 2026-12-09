@@ -163,7 +163,7 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
     site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path
 ) -> None:
     """af3-any-model's *.bin.zst weights are decompressed on first use through dlopen("libzstd.so.1"), which
-    must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy.
+    must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy or LD_LIBRARY_PATH.
 
     A fresh weights directory holds links to the cached blob, so this run decompresses it again.
     """
@@ -179,7 +179,8 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
     for entry in cached.iterdir():
         if not entry.name.endswith(".raw") and entry.name != ".fetch.lock":
             (fresh / cached.name / entry.name).symlink_to(entry)
-    env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"} | {"LD_DEBUG": "libs"}
+    # (LD_LIBRARY_PATH kept: a container finds the driver through it, and DT_RPATH is searched before it anyway)
+    env = os.environ | {"LD_DEBUG": "libs"}
     result = subprocess.run(
         [str(site / "localfold/bin/cf-af3"), *AF3_FLAGS, "--out=fresh.pdb", f"--weights-dir={fresh}"],
         cwd=tmp_path, capture_output=True, text=True, timeout=1800, env=env,
