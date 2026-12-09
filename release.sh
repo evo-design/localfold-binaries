@@ -3,7 +3,7 @@
 #
 #   bash release.sh --envs=<dir> [--dry-run]
 #
-#   --envs=<dir>   holds each variant's toolchain as <dir>/localfold-build-<variant> (envs/build-<variant>.yml)
+#   --envs=<dir>   holds each variant's toolchain as <dir>/localfold-build-<variant> (envs/build-<variant>-<platform>.yml)
 #   --dry-run      everything but the tag and the GitHub release
 #
 # 1. The checkout is clean, on main, level with origin/main, and VERSION is not yet tagged.
@@ -26,7 +26,10 @@ done
 cd "$here"
 version="$(tr -d '[:space:]' < VERSION)"
 tag="v$version"
-variants=($(python3 -c 'import json; print(" ".join(json.load(open("variants.json"))["variants"]))'))
+case "$(uname -m)" in x86_64) platform=linux-x86_64 ;; aarch64) platform=linux-aarch64 ;; *) echo "no build for $(uname -m)" >&2; exit 1 ;; esac
+# The variants with a build for this machine's platform. (A platform built on another machine joins a
+# release from there; adding to an existing release is not supported yet.)
+variants=($(python3 -c "import json; print(' '.join(n for n, s in json.load(open('variants.json'))['variants'].items() if '$platform' in s['platforms']))"))
 
 # 1. What is released is exactly a commit on origin/main, and a published version never changes.
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes" >&2; exit 1; }
@@ -41,7 +44,7 @@ commit="$(git rev-parse HEAD)"
 for v in "${variants[@]}"; do
   prefix="$envs/localfold-build-$v"
   # 2. The toolchain on disk is the one the env file pins.
-  python3 - "envs/build-$v.yml" "$prefix" <<'EOF'
+  python3 - "envs/build-$v-$platform.yml" "$prefix" <<'EOF'
 import json, re, subprocess, sys
 spec, prefix = sys.argv[1:]
 pins = dict(re.findall(r"^\s+- ([\w.-]+)=(\S+)", open(spec).read(), flags=re.M))
@@ -52,7 +55,7 @@ if wrong:
     sys.exit(f"{prefix} is not {spec}: " + ", ".join(f"{n} {h} (want {w})" for n, (w, h) in wrong.items()))
 EOF
   # 3. Built from this commit.
-  tarball="dist/localfold-$version-$v-linux-x86_64.tar.gz"
+  tarball="dist/localfold-$version-$v-$platform.tar.gz"
   built=""
   [ -f "$tarball" ] && built="$(tar -xzOf "$tarball" "$(basename "$tarball" .tar.gz)/manifest.json" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["localfold_binaries_commit"])')"
@@ -69,7 +72,7 @@ driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/nul
 python3 -m pytest tests/test_repo.py -q -p no:cacheprovider
 untested=()
 for v in "${variants[@]}"; do
-  tarball="dist/localfold-$version-$v-linux-x86_64.tar.gz"
+  tarball="dist/localfold-$version-$v-$platform.tar.gz"
   min_driver="$(python3 -c "import json; print(json.load(open('variants.json'))['variants']['$v']['min_driver'])")"
   gpu=(); if [ -n "$driver" ] && [ "$driver" -ge "$min_driver" ]; then gpu=(--gpu); else untested+=("$v"); fi
   echo "$v: tarball checks${gpu[*]:+ and GPU checks}"
@@ -78,7 +81,7 @@ for v in "${variants[@]}"; do
 done
 
 # 5. Publish.
-(cd dist && sha256sum localfold-"$version"-*.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
+(cd dist && sha256sum localfold-"$version"-*-"$platform".tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
 notes="$(mktemp)"
 {
   awk -v v="$version" '$0 == "## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md
@@ -93,5 +96,5 @@ if [ "$dry_run" = 1 ]; then echo "dry run: not tagging or publishing $tag"; exit
 git tag -a "$tag" -m "localfold-binaries $version" "$commit"
 git push origin "$tag"
 gh release create "$tag" --title "$tag" --notes-file "$notes" --verify-tag \
-  dist/localfold-"$version"-*.tar.gz dist/SHA256SUMS.txt
+  dist/localfold-"$version"-*-"$platform".tar.gz dist/SHA256SUMS.txt
 echo "released $tag"

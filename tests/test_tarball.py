@@ -39,7 +39,8 @@ def test_manifest_matches_the_checkout(manifest: dict, variants: dict[str, dict]
         p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT / "patches/cuda").glob("*.patch"))
     }
     spec = variants[manifest["variant"]]
-    assert {k: manifest[k] for k in spec} == spec
+    assert {k: manifest[k] for k in spec if k != "platforms"} == {k: v for k, v in spec.items() if k != "platforms"}
+    assert manifest["archs"] == spec["platforms"][manifest["platform"]]["archs"]
     assert f"release {spec['cuda']}," in manifest["toolchain"]["nvcc"]
 
 
@@ -55,9 +56,12 @@ def test_has_every_port_and_the_featurisers(unpacked: Path, manifest: dict) -> N
     assert (featurise / "fetch-weights").is_symlink() and (featurise / "fetch-weights").resolve().exists()
 
 
-def test_needs_no_newer_glibc_than_the_baseline(unpacked: Path) -> None:
+def test_needs_no_newer_glibc_than_the_baseline(unpacked: Path, manifest: dict) -> None:
     """Built against the 2.28 sysroot: runs on any glibc 2.28+ Linux (RHEL 8, Ubuntu 20.04, Modal's images)."""
+    machine = {"linux-x86_64": "x86-64", "linux-aarch64": "aarch64"}[manifest["platform"]]
     for elf in elf_files(unpacked):
+        header = subprocess.check_output(["objdump", "-f", str(elf)], text=True)
+        assert machine in header, f"{elf.name} is not a {manifest['platform']} binary: {header}"
         symbols = subprocess.check_output(["objdump", "-T", str(elf)], text=True)
         needed = {tuple(map(int, v.split("."))) for v in re.findall(r"GLIBC_(\d+(?:\.\d+)+)", symbols)}
         assert max(needed) <= GLIBC_BASELINE, f"{elf.name} needs glibc {'.'.join(map(str, max(needed)))}"
@@ -65,7 +69,8 @@ def test_needs_no_newer_glibc_than_the_baseline(unpacked: Path) -> None:
 
 # What a host is trusted to provide: glibc's own libraries. Everything else is bundled in lib/ or is the
 # pinned nvidia-cublas-cu12 wheel installed beside the package.
-GLIBC_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "librt.so.1", "libpthread.so.0", "ld-linux-x86-64.so.2"}
+GLIBC_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "librt.so.1", "libpthread.so.0"}
+LOADER = {"linux-x86_64": "ld-linux-x86-64.so.2", "linux-aarch64": "ld-linux-aarch64.so.1"}
 CUBLAS_LIBRARIES = {"libcublas.so.12", "libcublasLt.so.12"}
 EXPECTED_RPATH = {
     "bin": "$ORIGIN/../lib:$ORIGIN/../../nvidia/cublas/lib",
@@ -83,12 +88,13 @@ def dynamic(elf: Path) -> tuple[set[str], str | None, str | None]:
     return needed, rpath and rpath.group(1), runpath and runpath.group(1)
 
 
-def test_every_library_is_glibc_bundled_or_cublas(unpacked: Path) -> None:
+def test_every_library_is_glibc_bundled_or_cublas(unpacked: Path, manifest: dict) -> None:
     bundled = {p.name for p in (unpacked / "lib").iterdir()}
     assert bundled == {"libstdc++.so.6", "libgcc_s.so.1"}
+    host = GLIBC_LIBRARIES | {LOADER[manifest["platform"]]}
     for elf in elf_files(unpacked):
         needed, _, _ = dynamic(elf)
-        stray = needed - GLIBC_LIBRARIES - bundled - CUBLAS_LIBRARIES
+        stray = needed - host - bundled - CUBLAS_LIBRARIES
         assert not stray, f"{elf.relative_to(unpacked)} needs {sorted(stray)}, which a host need not have"
 
 

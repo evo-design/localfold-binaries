@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import platform
 import subprocess
 import sys
 import time
@@ -24,6 +25,8 @@ AF3_FLAGS = ["--model=boltz2", f"--sequence={SEQUENCE}", "--seed=42"]
 @pytest.fixture(scope="session")
 def site(unpacked: Path, manifest: dict) -> Path:
     """<site-packages> holding the tarball as localfold/ and the pinned cuBLAS wheel beside it, as nvidia/."""
+    machine = {"linux-x86_64": "x86_64", "linux-aarch64": "aarch64"}[manifest["platform"]]
+    assert platform.machine() == machine, f"a {manifest['platform']} tarball cannot run on {platform.machine()}"
     site = unpacked.parent
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--target", str(site),

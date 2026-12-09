@@ -3,21 +3,30 @@
 #
 #   bash build.sh <variant>          e.g. cu126, cu128 (see variants.json)
 #
-# Run inside that variant's toolchain (envs/build-<variant>.yml). The pinned colabfold-cuda
-# checkout is copied to build/<variant>/src, every patch in patches/cuda/ is applied to the copy
-# (the submodule itself is never modified), and upstream's build.sh compiles it for every
-# architecture the variant lists. The result is dist/localfold-<version>-<variant>-linux-x86_64.tar.gz
-# with a manifest.json recording exactly what went into it.
+# Builds for this machine's platform (linux-x86_64 or linux-aarch64), inside that variant's toolchain
+# (envs/build-<variant>-<platform>.yml). The pinned colabfold-cuda checkout is copied to
+# build/<variant>-<platform>/src, every patch in patches/cuda/ is applied to the copy (the submodule
+# itself is never modified), and upstream's build.sh compiles it for every architecture the variant
+# lists for the platform. The result is dist/localfold-<version>-<variant>-<platform>.tar.gz, with a
+# manifest.json recording exactly what went into it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 variant="${1:?usage: bash build.sh <variant>  (one of: $(python3 -c 'import json,sys; print(", ".join(json.load(open(sys.argv[1]))["variants"]))' "$here/variants.json"))}"
 
-read_variant() { python3 - "$here/variants.json" "$variant" "$1" <<'EOF'
+case "$(uname -m)" in
+  x86_64) platform=linux-x86_64 ;;
+  aarch64) platform=linux-aarch64 ;;
+  *) echo "no LocalFold build for $(uname -m)" >&2; exit 1 ;;
+esac
+read_variant() { python3 - "$here/variants.json" "$variant" "$platform" "$1" <<'EOF'
 import json, sys
-spec = json.load(open(sys.argv[1]))["variants"].get(sys.argv[2])
+path, variant, platform, key = sys.argv[1:]
+spec = json.load(open(path))["variants"].get(variant)
 if spec is None:
-    sys.exit(f"unknown variant {sys.argv[2]!r}")
-value = spec[sys.argv[3]]
+    sys.exit(f"unknown variant {variant!r}")
+if platform not in spec["platforms"]:
+    sys.exit(f"variant {variant} has no {platform} build (it has {', '.join(spec['platforms'])})")
+value = spec["platforms"][platform][key] if key == "archs" else spec[key]
 print(" ".join(map(str, value)) if isinstance(value, list) else value)
 EOF
 }
@@ -25,10 +34,9 @@ archs="$(read_variant archs)"
 ports="$(read_variant ports)"
 cuda_want="$(read_variant cuda)"
 version="$(tr -d '[:space:]' < "$here/VERSION")"
-platform=linux-x86_64
 
 # The toolchain must be the variant's own: a cu126 tarball built by a 12.8 nvcc would need a newer driver.
-command -v nvcc >/dev/null || { echo "nvcc not found: activate envs/build-$variant.yml first" >&2; exit 1; }
+command -v nvcc >/dev/null || { echo "nvcc not found: activate envs/build-$variant-$platform.yml first" >&2; exit 1; }
 cuda_have="$(nvcc --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p')"
 [ "$cuda_have" = "$cuda_want" ] || { echo "variant $variant needs CUDA $cuda_want, but nvcc is $cuda_have" >&2; exit 1; }
 
@@ -38,7 +46,7 @@ if [ -n "$(git -C "$here" status --porcelain --untracked-files=no)" ]; then
 fi
 
 src="$here/colabfold-cuda"
-work="$here/build/$variant"
+work="$here/build/$variant-$platform"
 rm -rf "$work"; mkdir -p "$here/dist"
 bash "$here/scripts/stage_source.sh" "$work/src"
 
@@ -70,6 +78,7 @@ python3 - "$here" "$variant" "$version" "$platform" "$stage" <<'EOF'
 import hashlib, json, pathlib, subprocess, sys
 here, variant, version, platform, stage = sys.argv[1:]
 here, stage = pathlib.Path(here), pathlib.Path(stage)
+spec = json.loads((here / "variants.json").read_text())["variants"][variant]
 git = lambda *a: subprocess.check_output(["git", *a], cwd=here, text=True).strip()
 nvcc = next(l for l in subprocess.check_output(["nvcc", "--version"], text=True).splitlines() if "release" in l)
 gxx = subprocess.check_output(["g++", "--version"], text=True).splitlines()[0]
@@ -77,7 +86,8 @@ manifest = {
     "version": version,
     "variant": variant,
     "platform": platform,
-    **{k: v for k, v in json.loads((here / "variants.json").read_text())["variants"][variant].items()},
+    **{k: v for k, v in spec.items() if k != "platforms"},
+    "archs": spec["platforms"][platform]["archs"],
     "colabfold_cuda_commit": git("-C", "colabfold-cuda", "rev-parse", "HEAD"),
     "colabfold_cpp_commit": git("-C", "colabfold-cuda/cpp", "rev-parse", "HEAD"),
     "localfold_binaries_commit": git("rev-parse", "HEAD"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -57,39 +58,67 @@ def test_patches_leave_the_shared_cpp_tree_alone() -> None:
         assert not [t for t in touched if t.startswith("cpp/")], f"{patch.name} edits cpp/: {touched}"
 
 
-@pytest.mark.parametrize("name", ["cu126", "cu128"])
-def test_variant_toolchain_pins_its_cuda(name: str, variants: dict[str, dict]) -> None:
+VARIANTS = json.loads((ROOT / "variants.json").read_text())["variants"]
+BUILDS = [(name, platform) for name, spec in VARIANTS.items() for platform in spec["platforms"]]
+SYSROOT = {"linux-x86_64": "sysroot_linux-64", "linux-aarch64": "sysroot_linux-aarch64"}
+
+
+@pytest.mark.parametrize(("name", "platform"), BUILDS, ids=[f"{n}-{p}" for n, p in BUILDS])
+def test_variant_toolchain_pins_its_cuda(name: str, platform: str) -> None:
     """The env file's nvcc and cuBLAS are the variant's CUDA release, so the binaries need its driver, no newer."""
-    env = (ROOT / f"envs/build-{name}.yml").read_text()
-    cuda = variants[name]["cuda"]
+    path = f"envs/build-{name}-{platform}.yml"
+    env = (ROOT / path).read_text()
+    cuda = VARIANTS[name]["cuda"]
     for package in ("cuda-nvcc", "cuda-cudart-dev", "cuda-cupti-dev", "libcublas-dev", "cuda-cuobjdump"):
         pin = re.search(rf"^\s+- {package}=(\S+)", env, flags=re.M)
-        assert pin, f"envs/build-{name}.yml does not pin {package}"
+        assert pin, f"{path} does not pin {package}"
         # (cuBLAS numbers its releases 12.<cuda minor>.x too)
         assert pin.group(1).startswith(f"{cuda}."), f"{package}={pin.group(1)} is not CUDA {cuda}"
-    assert re.search(r"^\s+- sysroot_linux-64=2\.28$", env, flags=re.M), "glibc baseline must stay 2.28"
+    assert re.search(rf"^\s+- {SYSROOT[platform]}=2\.28$", env, flags=re.M), "glibc baseline must stay 2.28"
     # The runtime wheel proto-tools installs beside the binaries is the cuBLAS they were linked against.
-    assert re.search(rf"^\s+- libcublas-dev={re.escape(variants[name]['cublas'])}$", env, flags=re.M)
+    assert re.search(rf"^\s+- libcublas-dev={re.escape(VARIANTS[name]['cublas'])}$", env, flags=re.M)
 
 
-def test_variants_are_well_formed(variants: dict[str, dict]) -> None:
-    for name, spec in variants.items():
-        assert set(spec) == {"cuda", "cublas", "min_driver", "archs", "ports"}, name
-        # Compute capabilities as upstream's build.sh takes them: "100a" is the arch-specific target.
-        numbers = [int(a.removesuffix("a")) for a in spec["archs"]]
-        assert all(re.fullmatch(r"\d+a?", a) for a in spec["archs"]), name
-        assert numbers == sorted(numbers) and min(numbers) >= 75 and len(set(spec["archs"])) == len(spec["archs"]), name
-        # The last is the PTX newer cards JIT from: plain, since arch-specific PTX runs on its own card only.
-        assert not spec["archs"][-1].endswith("a"), name
-        # Arch-specific code runs on its exact card only, so the family's plain target ships beside it
-        # (sm_100a alone would leave a B300, compute capability 10.3, nothing to run).
-        for a in spec["archs"]:
-            if a.endswith("a"):
-                assert a.removesuffix("a") in spec["archs"], f"{name}: {a} without {a[:-1]}"
+def test_toolchains_agree_across_platforms() -> None:
+    """One variant is one toolchain: its env files differ only in the platform's sysroot package."""
+    for name, spec in VARIANTS.items():
+        pins = {}
+        for platform in spec["platforms"]:
+            text = (ROOT / f"envs/build-{name}-{platform}.yml").read_text()
+            found = dict(re.findall(r"^\s+- ([\w.-]+)=(\S+)", text, flags=re.M))
+            found.pop(SYSROOT[platform])
+            pins[platform] = found
+        assert len({tuple(sorted(p.items())) for p in pins.values()}) == 1, f"{name}: {pins}"
+
+
+def test_every_env_file_is_a_listed_build() -> None:
+    listed = {f"build-{n}-{p}.yml" for n, p in BUILDS}
+    assert {p.name for p in (ROOT / "envs").glob("*.yml")} == listed
+
+
+def test_variants_are_well_formed() -> None:
+    for name, spec in VARIANTS.items():
+        assert set(spec) == {"cuda", "cublas", "min_driver", "ports", "platforms"}, name
         assert set(spec["ports"]) <= {"af3", "af2", "ef2", "bioemu2", "rfd4p", "msap", "mfold"}, name
-        # Blackwell (sm_100, sm_120) needs CUDA 12.8, which needs driver 570.
-        if max(numbers) >= 100:
-            assert tuple(map(int, spec["cuda"].split("."))) >= (12, 8) and spec["min_driver"] >= 570, name
+        assert spec["platforms"] and set(spec["platforms"]) <= set(SYSROOT), name
+        for platform, build in spec["platforms"].items():
+            where = f"{name} {platform}"
+            archs = build["archs"]
+            assert set(build) == {"archs"}, where
+            # Compute capabilities as upstream's build.sh takes them: "100a" is the arch-specific target.
+            assert all(re.fullmatch(r"\d+a?", a) for a in archs), where
+            numbers = [int(a.removesuffix("a")) for a in archs]
+            assert numbers == sorted(numbers) and min(numbers) >= 75 and len(set(archs)) == len(archs), where
+            # The last is the PTX newer cards JIT from: plain, since arch-specific PTX runs on its own card only.
+            assert not archs[-1].endswith("a"), where
+            # Arch-specific code runs on its exact card only, so the family's plain target ships beside it
+            # (sm_100a alone would leave a B300, compute capability 10.3, nothing to run).
+            for a in archs:
+                if a.endswith("a"):
+                    assert a.removesuffix("a") in archs, f"{where}: {a} without {a[:-1]}"
+            # Blackwell (sm_100, sm_120) needs CUDA 12.8, which needs driver 570.
+            if max(numbers) >= 100:
+                assert tuple(map(int, spec["cuda"].split("."))) >= (12, 8) and spec["min_driver"] >= 570, where
 
 
 def test_version_has_a_changelog_entry() -> None:

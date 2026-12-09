@@ -13,13 +13,16 @@ This repository adds no models and no kernels of its own. It holds:
 - `envs/`, `variants.json`: the pinned toolchain and the target GPUs for each variant
 - `build.sh`, `tests/`: the build and the tests that gate a release
 
-| Variant | NVIDIA driver | Compute capabilities |
-|---|---|---|
-| `cu126` | 525 or newer | 7.5, 8.0, 8.6, 8.9, 9.0 |
-| `cu128` | 570 or newer | the above plus 10.0, 12.0 (Blackwell) |
+| Variant | NVIDIA driver | linux-x86_64 | linux-aarch64 (Grace, DGX Spark) |
+|---|---|---|---|
+| `cu126` | 525 or newer | 7.5, 8.0, 8.6, 8.9, 9.0 | |
+| `cu128` | 570 or newer | the above plus 10.0, 12.0 (Blackwell) | 8.0, 9.0, 10.0, 12.0 (runs on GB10's 12.1) |
+
+Compute capabilities as native code; 9.0 and 10.0 also carry their arch-specific `sm_90a` / `sm_100a` kernels.
+A build is for the machine it runs on.
 
 ```bash
-conda env create -f envs/build-cu126.yml -p <prefix> && conda activate <prefix>
+conda env create -f envs/build-cu126-linux-x86_64.yml -p <prefix> && conda activate <prefix>
 bash build.sh cu126                                    # dist/localfold-<version>-cu126-linux-x86_64.tar.gz
 pytest tests                                           # pins and patches
 pytest tests --tarball=dist/<tarball>.tar.gz --gpu     # the tarball, then its binaries on this GPU

@@ -1,0 +1,18 @@
+# Build toolchain for the cu128 variant on linux-aarch64 (Grace: GH200, GB200, DGX Spark; driver >= 570).
+# Every version is pinned: changing one is a new release (see VERSION).
+name: localfold-build-cu128
+channels:
+  - conda-forge
+dependencies:
+  - cuda-nvcc=12.8.93
+  - cuda-cudart-dev=12.8.90
+  - cuda-cupti-dev=12.8.90
+  - libcublas-dev=12.8.4.1
+  - gxx=13.3.0
+  - sysroot_linux-aarch64=2.28
+  # The C++ runtime each tarball bundles in lib/ (it needs glibc 2.17 only), and the tool that points the
+  # binaries at it: g++ 13's code needs a newer libstdc++ than RHEL 8 or Ubuntu 22.04 ship.
+  - libstdcxx=16.2.0
+  - libgcc=16.2.0
+  - patchelf=0.19.3
+  - cuda-cuobjdump=12.8.90   # tests: which SASS a binary carries
