@@ -1,0 +1,138 @@
+"""Run one tarball's binaries on this machine's GPU, installed the way proto-tools installs them.
+
+The weights download on first use into --weights-dir (Boltz-2's bundle, AlphaFold 2's model 1 and ESMFold2's
+default model: about 1.5 GB). Folds are single sequence, so nothing is sent to an alignment server.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.gpu
+
+SEQUENCE = "GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE"  # 6MRR, 68 residues
+AF3_FLAGS = ["--model=boltz2", f"--sequence={SEQUENCE}", "--seed=42"]
+
+
+@pytest.fixture(scope="session")
+def site(unpacked: Path, manifest: dict) -> Path:
+    """<site-packages> holding the tarball as localfold/ and the pinned cuBLAS wheel beside it, as nvidia/."""
+    site = unpacked.parent
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--target", str(site),
+         f"nvidia-cublas-cu12=={manifest['cublas']}"],
+        check=True,
+    )
+    return site
+
+
+@pytest.fixture(scope="session")
+def weights_dir(request: pytest.FixtureRequest) -> Path:
+    return Path(request.config.getoption("--weights-dir"))
+
+
+def run(binary: Path, *flags: str, cwd: Path, weights_dir: Path, timeout: float = 1800) -> subprocess.CompletedProcess:
+    result = subprocess.run(
+        [str(binary), *flags, f"--weights-dir={weights_dir}"],
+        cwd=cwd, capture_output=True, text=True, timeout=timeout,
+    )
+    assert result.returncode == 0, f"{binary.name} {' '.join(flags)}\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+    return result
+
+
+def outputs(pdb: Path) -> dict[str, bytes]:
+    stem = pdb.with_suffix("")
+    return {
+        "structure": pdb.read_bytes(),
+        "confidences": Path(f"{stem}_confidences.json").read_bytes(),
+        "summary": Path(f"{stem}_summary_confidences.json").read_bytes(),
+    }
+
+
+@pytest.fixture(scope="session")
+def af3_cold(site: Path, weights_dir: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, bytes]]:
+    """The same Boltz-2 fold, cold, with and without --save-pde."""
+    cf_af3 = site / "localfold/bin/cf-af3"
+    work = tmp_path_factory.mktemp("af3")
+    run(cf_af3, *AF3_FLAGS, "--out=plain.pdb", cwd=work, weights_dir=weights_dir)
+    run(cf_af3, *AF3_FLAGS, "--save-pde", "--out=pde.pdb", cwd=work, weights_dir=weights_dir)
+    return {"plain": outputs(work / "plain.pdb"), "pde": outputs(work / "pde.pdb")}
+
+
+def test_every_port_starts(site: Path, manifest: dict) -> None:
+    """Each binary loads: cuBLAS resolves through the rpath, and the driver accepts the build."""
+    for port in manifest["ports"]:
+        binary = site / f"localfold/bin/cf-{port}"
+        result = subprocess.run([str(binary), "--help"], capture_output=True, text=True, timeout=120)
+        assert "error while loading shared libraries" not in result.stderr, result.stderr
+        assert result.returncode == 0, f"cf-{port} --help: {result.stderr[-1000:]}"
+
+
+def test_save_pde_writes_the_pde_matrix(af3_cold: dict[str, dict[str, bytes]]) -> None:
+    confidences = json.loads(af3_cold["pde"]["confidences"])
+    n = len(confidences["token_res_ids"])
+    pde = confidences["pde"]
+    assert len(pde) == n and all(len(row) == n for row in pde)
+    values = [v for row in pde for v in row]
+    assert all(math.isfinite(v) and 0 <= v <= 32 for v in values), "PDE is an expected distance error over [0, 32] A"
+    assert max(values) > 0, "an all-zero PDE was never computed"
+    # A predicted distance error is symmetric (the head symmetrises it), unlike the PAE.
+    assert all(abs(pde[i][j] - pde[j][i]) <= 0.011 for i in range(n) for j in range(n))
+
+
+def test_save_pde_changes_nothing_else(af3_cold: dict[str, dict[str, bytes]]) -> None:
+    """Without the flag the outputs are upstream's; with it they gain the pde key and nothing else."""
+    plain, pde = af3_cold["plain"], af3_cold["pde"]
+    assert "pde" not in json.loads(plain["confidences"])
+    assert pde["structure"] == plain["structure"]
+    assert pde["summary"] == plain["summary"]
+    with_pde = json.loads(pde["confidences"])
+    del with_pde["pde"]
+    assert with_pde == json.loads(plain["confidences"])
+
+
+def test_served_fold_matches_the_cold_fold(
+    site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path
+) -> None:
+    """A resident server takes --save-pde per job and writes byte-identical outputs, after another job too."""
+    cf_af3 = site / "localfold/bin/cf-af3"
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    log = tmp_path / "server.log"
+    with log.open("w") as sink:
+        server = subprocess.Popen(
+            [str(cf_af3), "--model=boltz2", f"--serve={jobs}", f"--weights-dir={weights_dir}"],
+            cwd=tmp_path, stdout=sink, stderr=subprocess.STDOUT,
+        )
+    try:
+        deadline = time.monotonic() + 600
+        while "serving" not in log.read_text():
+            assert server.poll() is None, f"the server exited: {log.read_text()[-1000:]}"
+            assert time.monotonic() < deadline, f"the server never came up: {log.read_text()[-1000:]}"
+            time.sleep(0.1)
+        client = [f"--server={jobs}", f"--sequence={SEQUENCE}", "--seed=42"]
+        run(cf_af3, *client, "--out=first.pdb", cwd=tmp_path, weights_dir=weights_dir)
+        run(cf_af3, *client, "--save-pde", "--out=warm.pdb", cwd=tmp_path, weights_dir=weights_dir)
+    finally:
+        server.terminate()
+        server.wait(timeout=60)
+    assert outputs(tmp_path / "first.pdb") == af3_cold["plain"]
+    assert outputs(tmp_path / "warm.pdb") == af3_cold["pde"]
+
+
+@pytest.mark.parametrize("port", ["af2", "ef2"])
+def test_port_folds(port: str, site: Path, weights_dir: Path, tmp_path: Path) -> None:
+    """The other structure ports fold 6MRR with their default models and write pLDDT in the B-factors."""
+    run(site / f"localfold/bin/cf-{port}", f"--sequence={SEQUENCE}", "--out=fold.pdb",
+        cwd=tmp_path, weights_dir=weights_dir)
+    atoms = [line for line in (tmp_path / "fold.pdb").read_text().splitlines() if line.startswith("ATOM")]
+    assert len({line[22:26] for line in atoms}) == len(SEQUENCE)
+    plddt = [float(line[60:66]) for line in atoms]
+    assert all(0 <= v <= 100 for v in plddt) and max(plddt) > 0

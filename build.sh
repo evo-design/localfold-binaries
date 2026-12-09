@@ -42,25 +42,36 @@ work="$here/build/$variant"
 rm -rf "$work"; mkdir -p "$here/dist"
 bash "$here/scripts/stage_source.sh" "$work/src"
 
-# $ORIGIN/../../nvidia/cublas/lib: a tarball is unpacked as <site-packages>/localfold/, so its bin/
-# finds pip's nvidia-cublas-cu12 at <site-packages>/nvidia/cublas/lib (proto-tools' colabfold_native env).
-bash "$work/src/build.sh" --archs="$archs" --rpath='$ORIGIN/../../nvidia/cublas/lib' $ports
+bash "$work/src/build.sh" --archs="$archs" $ports
 
 name="localfold-$version-$variant-$platform"
 stage="$work/$name"
-mkdir -p "$stage/bin" "$stage/cpp/featurise"
+mkdir -p "$stage/bin" "$stage/lib" "$stage/cpp/featurise"
 for port in $ports; do cp "$work/src/cf-$port" "$stage/bin/"; done
-# The featurisers (one binary under several names) and the weight fetcher the ports call.
+# The featurisers (one binary under several names, fetch-weights among them), to prefetch weights and the CCD.
 cp -P "$work/src/cpp/featurise/featurise" "$stage/cpp/featurise/"
 for link in "$work"/src/cpp/featurise/*; do [ -L "$link" ] && cp -P "$link" "$stage/cpp/featurise/"; done
 cp "$src/LICENSE" "$stage/LICENSE"
+
+# The C++ runtime the binaries were built against (newer than most hosts'), bundled beside them, and an
+# exact search path: lib/ first, then pip's nvidia-cublas-cu12, since a tarball is unpacked as
+# <site-packages>/localfold/ beside <site-packages>/nvidia/cublas/lib. DT_RPATH (--force-rpath), not
+# DT_RUNPATH, so an older cuBLAS on the caller's LD_LIBRARY_PATH cannot shadow the pinned one. Setting it
+# here also drops the build environment's own lib/, which the conda linker adds.
+toolchain_lib="$(cd "$(dirname "$(command -v nvcc)")/../lib" && pwd)"
+cp -L "$toolchain_lib/libstdc++.so.6" "$toolchain_lib/libgcc_s.so.1" "$stage/lib/"
+for elf in "$stage"/bin/cf-*; do
+  patchelf --force-rpath --set-rpath '$ORIGIN/../lib:$ORIGIN/../../nvidia/cublas/lib' "$elf"
+done
+patchelf --force-rpath --set-rpath '$ORIGIN/../../lib' "$stage/cpp/featurise/featurise"
+patchelf --force-rpath --set-rpath '$ORIGIN' "$stage/lib/libstdc++.so.6"
 
 python3 - "$here" "$variant" "$version" "$platform" "$stage" <<'EOF'
 import hashlib, json, pathlib, subprocess, sys
 here, variant, version, platform, stage = sys.argv[1:]
 here, stage = pathlib.Path(here), pathlib.Path(stage)
 git = lambda *a: subprocess.check_output(["git", *a], cwd=here, text=True).strip()
-nvcc = subprocess.check_output(["nvcc", "--version"], text=True).strip().splitlines()[-1]
+nvcc = next(l for l in subprocess.check_output(["nvcc", "--version"], text=True).splitlines() if "release" in l)
 gxx = subprocess.check_output(["g++", "--version"], text=True).splitlines()[0]
 manifest = {
     "version": version,

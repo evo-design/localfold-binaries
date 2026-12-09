@@ -56,11 +56,13 @@ def test_variant_toolchain_pins_its_cuda(name: str, variants: dict[str, dict]) -
         # (cuBLAS numbers its releases 12.<cuda minor>.x too)
         assert pin.group(1).startswith(f"{cuda}."), f"{package}={pin.group(1)} is not CUDA {cuda}"
     assert re.search(r"^\s+- sysroot_linux-64=2\.28$", env, flags=re.M), "glibc baseline must stay 2.28"
+    # The runtime wheel proto-tools installs beside the binaries is the cuBLAS they were linked against.
+    assert re.search(rf"^\s+- libcublas-dev={re.escape(variants[name]['cublas'])}$", env, flags=re.M)
 
 
 def test_variants_are_well_formed(variants: dict[str, dict]) -> None:
     for name, spec in variants.items():
-        assert set(spec) == {"cuda", "min_driver", "archs", "ports"}, name
+        assert set(spec) == {"cuda", "cublas", "min_driver", "archs", "ports"}, name
         assert spec["archs"] == sorted(set(spec["archs"])) and min(spec["archs"]) >= 75, name
         assert set(spec["ports"]) <= {"af3", "af2", "ef2", "bioemu2", "rfd4p", "msap", "mfold"}, name
         # Blackwell (sm_100, sm_120) needs CUDA 12.8, which needs driver 570.

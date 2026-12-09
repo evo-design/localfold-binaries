@@ -2,12 +2,14 @@
   "variants": {
     "cu126": {
       "cuda": "12.6",
+      "cublas": "12.6.4.1",
       "min_driver": 525,
       "archs": [75, 80, 86, 89, 90],
       "ports": ["af3", "af2", "ef2", "rfd4p"]
     },
     "cu128": {
       "cuda": "12.8",
+      "cublas": "12.8.4.1",
       "min_driver": 570,
       "archs": [75, 80, 86, 89, 90, 100, 120],
       "ports": ["af3", "af2", "ef2", "rfd4p"]

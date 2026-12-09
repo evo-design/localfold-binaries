@@ -63,10 +63,56 @@ def test_needs_no_newer_glibc_than_the_baseline(unpacked: Path) -> None:
         assert max(needed) <= GLIBC_BASELINE, f"{elf.name} needs glibc {'.'.join(map(str, max(needed)))}"
 
 
-def test_ports_find_cublas_beside_the_package(unpacked: Path) -> None:
-    for binary in (unpacked / "bin").iterdir():
-        dynamic = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
-        assert "[$ORIGIN/../../nvidia/cublas/lib]" in dynamic, f"{binary.name} has no cuBLAS rpath"
+# What a host is trusted to provide: glibc's own libraries. Everything else is bundled in lib/ or is the
+# pinned nvidia-cublas-cu12 wheel installed beside the package.
+GLIBC_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "librt.so.1", "libpthread.so.0", "ld-linux-x86-64.so.2"}
+CUBLAS_LIBRARIES = {"libcublas.so.12", "libcublasLt.so.12"}
+EXPECTED_RPATH = {
+    "bin": "$ORIGIN/../lib:$ORIGIN/../../nvidia/cublas/lib",
+    "cpp/featurise": "$ORIGIN/../../lib",
+    "lib": "$ORIGIN",
+}
+
+
+def dynamic(elf: Path) -> tuple[set[str], str | None, str | None]:
+    """An ELF's NEEDED libraries, DT_RPATH and DT_RUNPATH."""
+    text = subprocess.check_output(["readelf", "-d", str(elf)], text=True)
+    needed = set(re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", text))
+    rpath = re.search(r"\(RPATH\)\s+Library rpath: \[(.*?)\]", text)
+    runpath = re.search(r"\(RUNPATH\)\s+Library runpath: \[(.*?)\]", text)
+    return needed, rpath and rpath.group(1), runpath and runpath.group(1)
+
+
+def test_every_library_is_glibc_bundled_or_cublas(unpacked: Path) -> None:
+    bundled = {p.name for p in (unpacked / "lib").iterdir()}
+    assert bundled == {"libstdc++.so.6", "libgcc_s.so.1"}
+    for elf in elf_files(unpacked):
+        needed, _, _ = dynamic(elf)
+        stray = needed - GLIBC_LIBRARIES - bundled - CUBLAS_LIBRARIES
+        assert not stray, f"{elf.relative_to(unpacked)} needs {sorted(stray)}, which a host need not have"
+
+
+def test_search_paths_are_exact_and_relative(unpacked: Path) -> None:
+    """DT_RPATH, so LD_LIBRARY_PATH cannot shadow the pinned cuBLAS; and no path from the build machine."""
+    for elf in elf_files(unpacked):
+        _, rpath, runpath = dynamic(elf)
+        where = elf.parent.relative_to(unpacked).as_posix()
+        if where == "lib" and elf.name != "libstdc++.so.6":
+            continue
+        assert runpath is None, f"{elf.name} has a DT_RUNPATH"
+        assert rpath == EXPECTED_RPATH[where], f"{elf.relative_to(unpacked)}: {rpath!r}"
+
+
+def test_bundled_libstdcxx_covers_every_binary(unpacked: Path) -> None:
+    """The bundled C++ runtime provides every GLIBCXX/CXXABI version the binaries ask for."""
+    provided = subprocess.check_output(["objdump", "-T", str(unpacked / "lib/libstdc++.so.6")], text=True)
+    have = set(re.findall(r"((?:GLIBCXX|CXXABI)_\d+(?:\.\d+)*)", provided))
+    for elf in elf_files(unpacked):
+        if elf.parent.name == "lib":
+            continue
+        symbols = subprocess.check_output(["objdump", "-T", str(elf)], text=True)
+        want = set(re.findall(r"((?:GLIBCXX|CXXABI)_\d+(?:\.\d+)*)", symbols))
+        assert want <= have, f"{elf.name} needs {sorted(want - have)}"
 
 
 def test_ports_carry_sass_for_every_listed_arch(unpacked: Path, manifest: dict) -> None:

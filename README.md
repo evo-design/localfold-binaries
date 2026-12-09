@@ -27,8 +27,10 @@ pytest tests --tarball=dist/<tarball>.tar.gz --gpu     # the tarball, then its b
 
 ## Credit
 
-The ports are the work of [Sergey Ovchinnikov](https://github.com/sokrypton), with LocalFold's other authors.
-Please credit them, and cite the publication of each model you run, as
+The ports are [Sergey Ovchinnikov](https://github.com/sokrypton)'s, grown inside LocalFold and shaped by
+discussions with [Milot Mirdita](https://github.com/milot-mirdita) and
+[Christian Dallago](https://github.com/sacdallago). Please credit them, and cite the publication of each model
+you run, as
 [colabfold-cuda's README](https://github.com/sokrypton/colabfold-cuda#credits-and-licence) asks. Their code is
 [Beerware](colabfold-cuda/LICENSE), and every tarball ships that notice. Model weights are not included or
 redistributed here. They download on first use and keep their own authors' terms (AlphaFold 3's are
