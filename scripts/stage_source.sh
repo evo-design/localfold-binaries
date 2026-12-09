@@ -16,5 +16,6 @@ mkdir -p "$dest"
 for p in "$here"/patches/cuda/*.patch; do
   [ -e "$p" ] || continue
   echo "applying $(basename "$p")"
-  (cd "$dest" && patch -p1 --forward --quiet < "$p")
+  # (git apply, not patch(1): it refuses a hunk that needs fuzz, and does not chown, which Lustre refuses)
+  (cd "$dest" && git apply --whitespace=error-all "$p")
 done

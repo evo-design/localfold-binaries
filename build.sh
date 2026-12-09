@@ -32,6 +32,11 @@ command -v nvcc >/dev/null || { echo "nvcc not found: activate envs/build-$varia
 cuda_have="$(nvcc --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p')"
 [ "$cuda_have" = "$cuda_want" ] || { echo "variant $variant needs CUDA $cuda_want, but nvcc is $cuda_have" >&2; exit 1; }
 
+# The manifest names this repository's commit, so that commit must be exactly what is built.
+if [ -n "$(git -C "$here" status --porcelain --untracked-files=no)" ]; then
+  echo "localfold-binaries has uncommitted changes: commit them first, the manifest records HEAD" >&2; exit 1
+fi
+
 src="$here/colabfold-cuda"
 work="$here/build/$variant"
 rm -rf "$work"; mkdir -p "$here/dist"
