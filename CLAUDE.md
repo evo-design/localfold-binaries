@@ -41,4 +41,6 @@ lines must appear in the staged tree (tested), and none may touch `cpp/`, which 
 ## Machines
 
 A release is built per platform on a machine of that platform; cu128's GPU tier needs driver 570 or newer, and
-`release.sh` names any variant it could not run on a GPU in the release notes.
+`release.sh` names any variant it could not run on a GPU in the release notes. Any machine of the platform is
+valid, since the GPU code is reproducible: prefer one with fast local storage, since a build compiles thousands
+of temporary files (a slow parallel filesystem can double its time).
