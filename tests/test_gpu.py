@@ -11,6 +11,7 @@ import math
 import os
 import re
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -165,7 +166,7 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
     """af3-any-model's *.bin.zst weights are decompressed on first use through dlopen("libzstd.so.1"), which
     must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy or LD_LIBRARY_PATH.
 
-    A fresh weights directory holds links to the cached blob, so this run decompresses it again.
+    A fresh weights directory holds a hard link to (or a copy of) the cached blob, so this run decompresses it again.
     """
     cached = weights_dir / "af3am-boltz2"
     blobs = sorted(cached.glob("*.bin.zst"))
@@ -177,8 +178,18 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
             (fresh / entry.name).symlink_to(entry)
     (fresh / cached.name).mkdir(parents=True)
     for entry in cached.iterdir():
-        if not entry.name.endswith(".raw") and entry.name != ".fetch.lock":
-            (fresh / cached.name / entry.name).symlink_to(entry)
+        if entry.name.endswith(".raw") or entry.name == ".fetch.lock":
+            continue
+        target = fresh / cached.name / entry.name
+        if entry.name.endswith(".bin.zst"):
+            # Linked hard, or copied: the port takes the blob's realpath() and decompresses beside it, so a
+            # symlink would lead it back to the cache's own <blob>.raw and nothing would be decompressed.
+            try:
+                os.link(entry, target)
+            except OSError:
+                shutil.copyfile(entry, target)
+        else:
+            target.symlink_to(entry)
     # (LD_LIBRARY_PATH kept: a container finds the driver through it, and DT_RPATH is searched before it anyway)
     env = os.environ | {"LD_DEBUG": "libs"}
     result = subprocess.run(
