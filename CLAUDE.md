@@ -1,13 +1,14 @@
 # Working on localfold-binaries
 
-Pinned, tested release tarballs of `sokrypton/colabfold-cuda` for proto-tools' `backend="localfold"`. There is
+Pinned, tested release tarballs of `sokrypton/colabfold-cuda` (Linux) and `sokrypton/colabfold-metal` (Apple
+silicon) for proto-tools' `backend="localfold"`. There is
 no CI: releases are built, tested and published from local machines with `release.sh`, and a released tag is
 never rebuilt (a fix is a new version).
 
 ## Updating: the whole procedure
 
 ```bash
-bash scripts/bump.sh <X.Y.Z> [--colabfold-cuda=<ref>] --python=<env>/bin/python   # pins, patches, VERSION, CHANGELOG
+bash scripts/bump.sh <X.Y.Z> [--colabfold-cuda=<ref>] [--colabfold-metal=<ref>] --python=<env>/bin/python   # pins, patches, VERSION, CHANGELOG
 # replace the TODO in CHANGELOG.md's top entry, then:
 git add -A && git commit -m "<X.Y.Z>: <what changed>" && git push origin HEAD:main
 bash release.sh --envs=<dir holding localfold-build-<variant>>   # build, test, tag, publish
@@ -25,10 +26,12 @@ bash release.sh --envs=<dir holding localfold-build-<variant>>   # build, test, 
 
 ## Patches
 
-Changes to upstream live in `patches/cuda/NNNN-*.patch`, applied to a staged copy; the submodule is never
-edited (a test enforces it). When `bump.sh` reports a patch no longer applies: stage the new upstream without
-it, re-make the change there, and regenerate the patch with `git diff` from that tree. Every patch's added
-lines must appear in the staged tree (tested), and none may touch `cpp/`, which is shared with colabfold-metal.
+Changes to upstream live in `patches/<cuda|metal>/NNNN-*.patch`, applied to a staged copy
+(`scripts/stage_source.sh <cuda|metal> <dest>`); the submodules are never edited (a test enforces it). When
+`bump.sh` reports a patch no longer applies: stage the new upstream without it, re-make the change there, and
+regenerate the patch with `git diff` from that tree. Every patch's added lines must appear in the staged tree
+(tested), and none may touch `cpp/`, which is colabfold-cpp, shared by both upstreams. A change both ports need
+(`--save-pde`) is one patch a side, with the same name and the same output.
 
 ## What must stay true (each is a test)
 
@@ -41,10 +44,16 @@ lines must appear in the staged tree (tested), and none may touch `cpp/`, which 
   compare with `bash scripts/cubins.sh <tarball> <tarball or .cubins.txt>`, never by the tarball's checksum.
 - **Self-contained.** A host needs glibc 2.28 and the NVIDIA driver only: `lib/` bundles libstdc++, libgcc_s
   and libzstd, and DT_RPATH is exactly `$ORIGIN/../lib:$ORIGIN/../../nvidia/cublas/lib`.
+- **The Metal counterparts.** A `metal` tarball's Mach-O files are arm64 only, load only `/System` and `/usr/lib`
+  (no `lib/`: zstd's decoder is linked in statically), record `minos` equal to the variant's `min_macos` (`0003`),
+  pass `codesign --verify` (re-sign with `codesign --force -s -` after any edit to a binary, or macOS refuses it),
+  carry no extended attributes, and name their embedded kernel sources relative to the source root (`0002`).
 
 ## Machines
 
-A release is built per platform on a machine of that platform; cu128's GPU tier needs driver 570 or newer, and
-`release.sh` names any variant it could not run on a GPU in the release notes. Any machine of the platform is
+A release is built per platform on a machine of that platform; cu128's GPU tier needs driver 570 or newer, the
+`metal` variant's an Apple GPU, and `release.sh` names any variant it could not run on a GPU in the release notes.
+darwin-arm64 builds with the Xcode command line tools, which no env file can pin: the manifest and the release
+notes record clang, the SDK and the deployment target. Any machine of the platform is
 valid, since the GPU code is reproducible: prefer one with fast local storage, since a build compiles thousands
 of temporary files (a slow parallel filesystem can double its time).

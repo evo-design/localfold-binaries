@@ -1,0 +1,11 @@
+# Build and test environment for the metal variant on darwin-arm64 (Apple silicon, macOS 13 or newer).
+# The compiler is the Xcode command line tools' clang, which conda cannot pin: build.sh records its version, the
+# SDK's and the deployment target in each tarball's manifest.json, and release.sh names them in the release notes.
+# Every version here is pinned: changing one is a new release (see VERSION).
+name: localfold-build-metal
+channels:
+  - conda-forge
+dependencies:
+  # build.sh's helpers and the test run (no libzstd: upstream links zstd's decoder into the binaries statically)
+  - python=3.12.16
+  - pytest=9.2.0

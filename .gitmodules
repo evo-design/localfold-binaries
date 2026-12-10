@@ -1,3 +1,6 @@
 [submodule "colabfold-cuda"]
 	path = colabfold-cuda
 	url = https://github.com/sokrypton/colabfold-cuda.git
+[submodule "colabfold-metal"]
+	path = colabfold-metal
+	url = https://github.com/sokrypton/colabfold-metal.git

@@ -1,8 +1,10 @@
 """Shared fixtures. Three tiers, each opted into explicitly:
 
 - default: repository checks (pins, patches, variants), CPU only, a few seconds.
-- ``--tarball=<path>``: checks one built release tarball (contents, manifest, glibc, SASS).
-- ``--tarball=<path> --gpu``: also runs its binaries on this machine's GPU.
+- ``--tarball=<path>``: checks one built release tarball (contents, manifest; glibc and SASS on Linux, Mach-O
+  linkage, deployment target and signatures on macOS). A downloaded tarball can be checked from a clone without
+  its submodules (``pytest tests/test_tarball.py``): the checks that read an upstream checkout skip, saying so.
+- ``--tarball=<path> --gpu``: also runs its binaries on this machine's GPU (CUDA, or Metal on Apple silicon).
 """
 
 from __future__ import annotations
@@ -15,6 +17,14 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# The upstream each platform builds: Linux colabfold-cuda's ports, Apple silicon colabfold-metal's.
+SOURCE = {"linux-x86_64": "cuda", "linux-aarch64": "cuda", "darwin-arm64": "metal"}
+
+
+def checked_out(kind: str) -> bool:
+    """Whether colabfold-<kind> and its nested cpp/ are checked out (a plain clone has them empty)."""
+    return (ROOT / f"colabfold-{kind}" / "cpp/featurise/featurise.cpp").is_file()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -66,6 +76,24 @@ def unpacked(tarball_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Pa
 @pytest.fixture(scope="session")
 def manifest(unpacked: Path) -> dict:
     return json.loads((unpacked / "manifest.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def kind(manifest: dict) -> str:
+    """The tarball's upstream: cuda or metal."""
+    return SOURCE[manifest["platform"]]
+
+
+@pytest.fixture
+def linux_tarball(kind: str) -> None:
+    if kind != "cuda":
+        pytest.skip("a Linux (ELF, CUDA) check: this is a darwin tarball")
+
+
+@pytest.fixture
+def darwin_tarball(kind: str) -> None:
+    if kind != "metal":
+        pytest.skip("a macOS (Mach-O, Metal) check: this is a Linux tarball")
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:

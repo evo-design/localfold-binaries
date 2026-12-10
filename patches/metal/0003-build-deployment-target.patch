@@ -1,0 +1,27 @@
+From 97d0de051e9e5bf3818559bf8b20c08ba75a29d7 Mon Sep 17 00:00:00 2001
+From: proto-tools <noreply@localhost>
+Date: Wed, 9 Dec 2026 21:34:07 -0800
+Subject: [PATCH] build: MACOSX_DEPLOYMENT_TARGET=13.0, the first macOS with
+ Metal 3.0
+
+---
+ build.sh | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/build.sh b/build.sh
+index c13431f..0a622ec 100755
+--- a/build.sh
++++ b/build.sh
+@@ -14,6 +14,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
+ [ -f "$here/cpp/featurise/featurise.cpp" ] || { echo "cpp/ is empty: run  git submodule update --init  (it is sokrypton/colabfold-cpp)" >&2; exit 1; }
+ ports=("$@"); [ ${#ports[@]} -gt 0 ] || ports=(ef2)
+ opt="${LOCALFOLD_METAL_OPT:--O2}"
++# macOS 13 and newer: the kernels compile at run time as Metal 3.0 (core.mm), which macOS 13 introduced; the Metal 4
++# paths are behind @available(macOS 26.0, *)
++export MACOSX_DEPLOYMENT_TARGET=13.0
+ flags=(-std=c++17 -fobjc-arc -Wall -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-result)
+ link=(-framework Metal -framework Foundation)
+ build="$here/build"
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+- colabfold-cuda `b3b5187eb624` (unchanged), colabfold-metal `ddc4bf2b3058` (new), colabfold-cpp `f7a6a02f043b` in both
+- A `metal` variant for `darwin-arm64` (Apple silicon, macOS 13 or newer): colabfold-metal's af3, af2, ef2 and rfd4p
+  with the featurisers, built with the Xcode command line tools and tested on an Apple GPU. It needs no `lib/`: the
+  ports link only the system's frameworks and libraries, and upstream links zstd's decoder in statically.
+- `patches/metal/`: `0001` gives Metal's `cf-af3` the same `--save-pde` as CUDA's (the `pde` key in
+  `<stem>_confidences.json`, served jobs included); `0002` names the embedded kernel sources relative to the source
+  root, so no checkout's path ships; `0003` builds for macOS 13.0, the first with Metal 3.0, which the kernels
+  compile as at run time (the Metal 4 paths stay behind `@available(macOS 26.0, *)`).
+- `scripts/stage_source.sh` takes the upstream to stage (`cuda` or `metal`), and `scripts/bump.sh` moves
+  colabfold-metal too (`--colabfold-metal=<ref>`).
+- `release.sh` builds, tests and publishes from a Mac as from Linux, `--add-platform` included; the tarball tier
+  also checks a downloaded tarball from a clone without its submodules, skipping only what reads an upstream checkout.
+
 ## 0.1.2
 
 - colabfold-cuda `b3b5187eb624`, colabfold-cpp `f7a6a02f043b` (was `d136a12e8f5b` / `cd05bd71cca1`)

@@ -1,0 +1,117 @@
+From 35eb2596cd173a031e9b5c74e3f46bd20a52d2c9 Mon Sep 17 00:00:00 2001
+From: proto-tools <noreply@localhost>
+Date: Wed, 9 Dec 2026 21:29:03 -0800
+Subject: [PATCH] af3: --save-pde writes the PDE matrix beside the PAE
+
+---
+ af3/main.mm   | 10 ++++++----
+ af3/output.h  |  3 ++-
+ af3/output.mm |  8 +++++---
+ 3 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/af3/main.mm b/af3/main.mm
+index 22e481d..0fc9b11 100644
+--- a/af3/main.mm
++++ b/af3/main.mm
+@@ -81,7 +81,7 @@ void offer(const float* device, int step) {
+   std::string out = "fold.pdb", seedsArg, frames;
+   double recycleTolerance = 0;
+   int steps = 200, recycles = 3, samples = 1, msaCap = 1024;
+-  uint64_t seed = 42; bool seedGiven = false, msaGiven = false;
++  uint64_t seed = 42; bool seedGiven = false, msaGiven = false, savePde = false;
+ };
+ 
+ // OpenDDE's head on the RESIDUES, as native OpenDDE v1 runs it (pair_output_space "residue": select_pair_output_branch
+@@ -341,7 +341,7 @@ int foldInput(const std::string& dir, Options o) {
+         std::vector<size_t> order;
+         try { order = writeStructure(path, xk, ck.plddt.data()); }        // (writeCif throws on a file it cannot open)
+         catch (const std::exception& e) { die("%s", e.what()); }
+-        if (path != "/dev/null") writeConfidenceFiles(path, order, n, dense, ck, contact, score, ss);
++        if (path != "/dev/null") writeConfidenceFiles(path, order, n, dense, ck, contact, score, ss, o.savePde);
+         printf("  seed %llu sample %d: mean pLDDT %.2f  pTM %.4f  ipTM %.4f  ranking %.4f -> %s\n", (unsigned long long)sd, sk,
+                ck.meanPlddt, ck.ptm, ck.iptm, score, path.c_str());
+         char row[96]; snprintf(row, sizeof row, "%llu,%d,%.17g", (unsigned long long)sd, sk, score);
+@@ -370,7 +370,7 @@ int foldInput(const std::string& dir, Options o) {
+   std::vector<size_t> order;
+   try { order = writeStructure(o.out, bestX, best.plddt.data()); }
+   catch (const std::exception& e) { die("%s", e.what()); }
+-  if (o.out != "/dev/null") writeConfidenceFiles(o.out, order, n, dense, best, bestContact, bestScore, bestS);
++  if (o.out != "/dev/null") writeConfidenceFiles(o.out, order, n, dense, best, bestContact, bestScore, bestS, o.savePde);
+   printf("mean pLDDT %.2f  pTM %.4f  ipTM %.4f  -> %s\n", best.meanPlddt, best.ptm, best.iptm, o.out.c_str());
+   printf("fold: trunk %.1f ms (%d passes), diffusion %.1f ms (%d steps x %d), confidence %.1f ms, total %.1f ms\n", trunkMs,
+          passesRun, diffMs, o.steps, runsAll, confMs, ms(t0));
+@@ -457,6 +457,7 @@ int foldMain(int argc, char** argv) {
+     else if (!strcmp(a, "--no-fp8")) {}                    // (Apple GPUs have no FP8: nothing to turn off)
+     else if (!strcmp(a, "--stages")) timeStages(true);     // the denoiser's stages timed, a sync between them
+     else if (!strcmp(a, "--chai-second-order")) CHAI_SECOND_ORDER = true;     // chai-lab's two calls a step
++    else if (!strcmp(a, "--save-pde")) o.savePde = true;   // the PDE matrix into <stem>_confidences.json
+     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
+   }
+   if (bundleDir.empty() || family.empty()) { fprintf(stderr, "--bundle=<dir> --family=<model>\n"); return 1; }
+@@ -492,7 +493,7 @@ int foldMain(int argc, char** argv) {
+   }
+   if (!serveDir.empty()) {
+     // the job's flags: --out, --samples, --steps, --update, --schedule, --no-churn, --sigma-max, --frames, --recycles, --seed,
+-    // --seeds, --chai-second-order
++    // --seeds, --chai-second-order, --save-pde
+     const Options o0 = o; const SamplerOptions s0 = SAMPLER; const bool secondOrder0 = CHAI_SECOND_ORDER;
+     serveJobs("af3", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
+       Options j = o0; SAMPLER = s0; CHAI_SECOND_ORDER = secondOrder0; bool badFlag = false; j.out = "fold.pdb"; j.frames.clear();
+@@ -513,6 +514,7 @@ int foldMain(int argc, char** argv) {
+         else if (!strncmp(a, "--seed=", 7)) { j.seed = strtoull(a + 7, nullptr, 10); j.seedGiven = true; }
+         else if (!strncmp(a, "--seeds=", 8)) j.seedsArg = a + 8;
+         else if (!strcmp(a, "--chai-second-order")) CHAI_SECOND_ORDER = true;
++        else if (!strcmp(a, "--save-pde")) j.savePde = true;
+       }
+       if (badFlag) return 1;               // (the job fails; the server stays up)
+       if (jAf3 && jModel) { fprintf(stderr, "--af3-defaults and --defaults are two settings: give one\n"); return 1; }
+diff --git a/af3/output.h b/af3/output.h
+index ded7256..56af792 100644
+--- a/af3/output.h
++++ b/af3/output.h
+@@ -9,7 +9,8 @@ void setOutputInput(const std::string& dir);           // the featurised input t
+ // the structure (.pdb, or mmCIF for a .cif path), per-atom pLDDT as B-factors; the dense slot of each atom written
+ std::vector<size_t> writeStructure(const std::string& path, const std::vector<float>& x, const float* bfactors);
+ void writeConfidenceFiles(const std::string& path, const std::vector<size_t>& order, int n, int dense, const ConfidenceOut& c,
+-                          const std::vector<float>& contact, double ranking, const Scores& s);
++                          const std::vector<float>& contact, double ranking, const Scores& s,
++                          bool savePde);   // (--save-pde: the PDE matrix beside the PAE)
+ Scores structureScores(const std::vector<float>& x);
+ double rankingScore(double ptm, double iptm, const Scores& s);
+ // the family's ipTM: protenix's (protenix2, mol1) is 0 for one chain where AF3's is undefined (scores.cuh)
+diff --git a/af3/output.mm b/af3/output.mm
+index 94c4feb..55ac798 100644
+--- a/af3/output.mm
++++ b/af3/output.mm
+@@ -88,7 +88,8 @@
+ // <stem>_confidences.json (atom pLDDTs in the structure's atom order, contact probabilities, PAE, the token layout)
+ // and <stem>_summary_confidences.json (the scalar scores, per chain and per chain pair), as the page's archive writes
+ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& order, int n, int dense, const std::vector<float>& plddt,
+-                      const std::vector<float>& pae, const std::vector<float>& tmTerm, const std::vector<float>& contact, double ptm,
++                      const std::vector<float>& pae, const std::vector<float>* pde, const std::vector<float>& tmTerm,
++                      const std::vector<float>& contact, double ptm,
+                       double iptm, double ranking, double meanPlddt, bool hasClashed, double fractionDisorder) {
+   std::string stem = pdbPath.size() > 4 && (pdbPath.substr(pdbPath.size() - 4) == ".pdb" || pdbPath.substr(pdbPath.size() - 4) == ".cif")
+     ? pdbPath.substr(0, pdbPath.size() - 4) : pdbPath;
+@@ -118,6 +119,7 @@ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& ord
+   j += "],\n";
+   if (!contact.empty()) { j += " \"contact_probs\": "; matrix(contact); j += ",\n"; }
+   j += " \"pae\": "; matrix(pae);
++  if (pde) { j += ",\n \"pde\": "; matrix(*pde); }
+   j += ",\n \"token_chain_ids\": [";
+   for (int i = 0; i < n; ++i) { if (i) j += ", "; j += "\"" + chainId(asym[i]) + "\""; }
+   j += "],\n \"token_res_ids\": [";
+@@ -218,8 +220,8 @@ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& ord
+   return af3out::writeStructure(path, x, bfactors);
+ }
+ void writeConfidenceFiles(const std::string& path, const std::vector<size_t>& order, int n, int dense, const ConfidenceOut& c,
+-                          const std::vector<float>& contact, double ranking, const Scores& s) {
+-  af3out::writeConfidences(path, order, n, dense, c.plddt, c.pae, c.tmTerm, contact, c.ptm, c.iptm, ranking, c.meanPlddt, s.clash,
++                          const std::vector<float>& contact, double ranking, const Scores& s, bool savePde) {
++  af3out::writeConfidences(path, order, n, dense, c.plddt, c.pae, savePde ? &c.pde : nullptr, c.tmTerm, contact, c.ptm, c.iptm, ranking, c.meanPlddt, s.clash,
+                            s.disordered);
+ }
+ Scores structureScores(const std::vector<float>& x) {
+-- 
+2.54.0 (Apple Git-157)
+

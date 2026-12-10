@@ -1,4 +1,5 @@
-"""Run one tarball's binaries on this machine's GPU, installed the way proto-tools installs them.
+"""Run one tarball's binaries on this machine's GPU (CUDA, or Metal on Apple silicon), installed the way proto-tools
+installs them.
 
 The weights download on first use into --weights-dir (Boltz-2's bundle, AlphaFold 2's model 1 and ESMFold2's
 default model: about 1.5 GB). Folds are single sequence, so nothing is sent to an alignment server.
@@ -26,11 +27,14 @@ AF3_FLAGS = ["--model=boltz2", f"--sequence={SEQUENCE}", "--seed=42"]
 
 
 @pytest.fixture(scope="session")
-def site(unpacked: Path, manifest: dict) -> Path:
-    """<site-packages> holding the tarball as localfold/ and the pinned cuBLAS wheel beside it, as nvidia/."""
-    machine = {"linux-x86_64": "x86_64", "linux-aarch64": "aarch64"}[manifest["platform"]]
+def site(unpacked: Path, manifest: dict, kind: str) -> Path:
+    """<site-packages> holding the tarball as localfold/ and, for CUDA, the pinned cuBLAS wheel beside it, as nvidia/
+    (Metal needs nothing beside it: the ports link only the system's libraries)."""
+    machine = {"linux-x86_64": "x86_64", "linux-aarch64": "aarch64", "darwin-arm64": "arm64"}[manifest["platform"]]
     assert platform.machine() == machine, f"a {manifest['platform']} tarball cannot run on {platform.machine()}"
     site = unpacked.parent
+    if kind == "metal":
+        return site
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--no-cache-dir", "--target", str(site),
          f"nvidia-cublas-cu12=={manifest['cublas']}"],
@@ -72,13 +76,18 @@ def af3_cold(site: Path, weights_dir: Path, tmp_path_factory: pytest.TempPathFac
     return {"plain": outputs(work / "plain.pdb"), "pde": outputs(work / "pde.pdb")}
 
 
-def test_every_port_starts(site: Path, manifest: dict) -> None:
-    """Each binary loads: cuBLAS resolves through the rpath, and the driver accepts the build."""
+def test_every_port_starts(site: Path, manifest: dict, kind: str) -> None:
+    """Each binary loads: cuBLAS resolves through the rpath and the driver accepts the build, or, on macOS, dyld and
+    the kernel's signature check let it run."""
     for port in manifest["ports"]:
         binary = site / f"localfold/bin/cf-{port}"
-        result = subprocess.run([str(binary), "--help"], capture_output=True, text=True, timeout=120)
+        # (Metal's cf-rfd4p has no --help: with no arguments it prints its usage and exits 2)
+        flags, code = ([], 2) if (kind, port) == ("metal", "rfd4p") else (["--help"], 0)
+        result = subprocess.run([str(binary), *flags], capture_output=True, text=True, timeout=120)
         assert "error while loading shared libraries" not in result.stderr, result.stderr
-        assert result.returncode == 0, f"cf-{port} --help: {result.stderr[-1000:]}"
+        assert "dyld" not in result.stderr, result.stderr
+        assert result.returncode == code, f"cf-{port} {' '.join(flags)}: {result.returncode} {result.stderr[-1000:]}"
+        assert "usage" in (result.stdout + result.stderr).lower(), f"cf-{port}: no usage text"
 
 
 def test_save_pde_writes_the_pde_matrix(af3_cold: dict[str, dict[str, bytes]]) -> None:
@@ -160,25 +169,19 @@ def test_rfd4p_designs_the_job_twice_alike(site: Path, weights_dir: Path, tmp_pa
     assert (tmp_path / "design1.pdb").read_bytes() == (tmp_path / "design2.pdb").read_bytes()
 
 
-def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
-    site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path
-) -> None:
-    """af3-any-model's *.bin.zst weights are decompressed on first use through dlopen("libzstd.so.1"), which
-    must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy or LD_LIBRARY_PATH.
-
-    A fresh weights directory holds a hard link to (or a copy of) the cached blob, so this run decompresses it again.
-    """
+def fresh_weights(weights_dir: Path, into: Path) -> Path:
+    """A weights directory that holds the cached Boltz-2 blob but not its decompression, so a fold decompresses it."""
     cached = weights_dir / "af3am-boltz2"
     blobs = sorted(cached.glob("*.bin.zst"))
     assert blobs, f"no Boltz-2 blob in {cached} (af3_cold downloads it)"
-    fresh = tmp_path / "weights"
+    fresh = into / "weights"
     for entry in weights_dir.iterdir():
         if entry.name != cached.name:
             (fresh / entry.name).parent.mkdir(parents=True, exist_ok=True)
             (fresh / entry.name).symlink_to(entry)
     (fresh / cached.name).mkdir(parents=True)
     for entry in cached.iterdir():
-        if entry.name.endswith(".raw") or entry.name == ".fetch.lock":
+        if entry.name.endswith(".raw") or ".raw.part." in entry.name or entry.name == ".fetch.lock":
             continue
         target = fresh / cached.name / entry.name
         if entry.name.endswith(".bin.zst"):
@@ -190,6 +193,19 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
                 shutil.copyfile(entry, target)
         else:
             target.symlink_to(entry)
+    return fresh
+
+
+def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
+    site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path, linux_tarball: None
+) -> None:
+    """af3-any-model's *.bin.zst weights are decompressed on first use through dlopen("libzstd.so.1"), which
+    must find lib/libzstd.so.1 through the binary's DT_RPATH, ahead of any host copy or LD_LIBRARY_PATH.
+
+    A fresh weights directory holds a hard link to (or a copy of) the cached blob, so this run decompresses it again.
+    """
+    cached = weights_dir / "af3am-boltz2"
+    fresh = fresh_weights(weights_dir, tmp_path)
     # (LD_LIBRARY_PATH kept: a container finds the driver through it, and DT_RPATH is searched before it anyway)
     env = os.environ | {"LD_DEBUG": "libs"}
     result = subprocess.run(
@@ -201,4 +217,23 @@ def test_af3_decompresses_its_weights_with_the_bundled_libzstd(
     loaded = set(re.findall(r"calling init: (\S*libzstd\.so[.\d]*)", result.stderr))
     assert loaded, "libzstd was never loaded"
     assert {os.path.realpath(p) for p in loaded} == {os.path.realpath(site / "localfold/lib/libzstd.so.1")}, loaded
+    assert (tmp_path / "fresh.pdb").read_bytes() == af3_cold["plain"]["structure"]
+
+
+def test_af3_decompresses_its_weights_with_no_libzstd(
+    site: Path, weights_dir: Path, af3_cold: dict[str, dict[str, bytes]], tmp_path: Path, darwin_tarball: None
+) -> None:
+    """macOS has no libzstd: Metal's ports link zstd's decoder in, so a fresh blob decompresses with none loaded."""
+    cached = weights_dir / "af3am-boltz2"
+    fresh = fresh_weights(weights_dir, tmp_path)
+    env = os.environ | {"DYLD_PRINT_LIBRARIES": "1"}
+    result = subprocess.run(
+        [str(site / "localfold/bin/cf-af3"), *AF3_FLAGS, "--out=fresh.pdb", f"--weights-dir={fresh}"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=1800, env=env,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert any(p.is_dir() for p in (fresh / cached.name).glob("*.bin.zst.raw")), "the blob was not decompressed"
+    loaded = re.findall(r"dyld\S*: <\S+> (\S+)", result.stderr)
+    assert loaded, "DYLD_PRINT_LIBRARIES printed nothing"
+    assert not [lib for lib in loaded if "zstd" in lib], [lib for lib in loaded if "zstd" in lib]
     assert (tmp_path / "fresh.pdb").read_bytes() == af3_cold["plain"]["structure"]

@@ -19,9 +19,10 @@
 # 2. Each toolchain is exactly its envs/build-<variant>-<platform>.yml (read from its conda-meta/: no conda needed).
 # 3. Every variant is built from this commit (a tarball already in dist/ from this commit is kept).
 # 4. pytest: the repository checks, every tarball's checks, and the GPU checks for each variant this
-#    machine's driver can run. A variant not run on a GPU here is named in the release notes.
-# 5. SHA256SUMS-<platform>.txt, each tarball's cubin listing (scripts/cubins.sh), the tag v<VERSION>, and a GitHub
-#    release carrying the tarballs, their listings and the sums.
+#    machine can run (a CUDA variant needs its driver floor, a Metal one an Apple GPU). A variant not run on a GPU
+#    here is named in the release notes.
+# 5. SHA256SUMS-<platform>.txt, each CUDA tarball's cubin listing (scripts/cubins.sh), the tag v<VERSION>, and a
+#    GitHub release carrying the tarballs, their listings and the sums.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 envs=""; dry_run=0; add=0
@@ -38,7 +39,15 @@ if [ "$add" = 1 ]; then here="$(git rev-parse --show-toplevel)"; fi
 cd "$here"
 version="$(tr -d '[:space:]' < VERSION)"
 tag="v$version"
-case "$(uname -m)" in x86_64) platform=linux-x86_64 ;; aarch64) platform=linux-aarch64 ;; *) echo "no build for $(uname -m)" >&2; exit 1 ;; esac
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) platform=linux-x86_64 ;;
+  Linux-aarch64) platform=linux-aarch64 ;;
+  Darwin-arm64) platform=darwin-arm64 ;;
+  *) echo "no build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+esac
+# (Linux builds colabfold-cuda's ports, Apple silicon colabfold-metal's)
+case "$platform" in darwin-*) kind=metal ;; *) kind=cuda ;; esac
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 # The variants with a build for this machine's platform (another platform's join the release from a machine
 # of that platform, with --add-platform).
 variants=($(python3 -c "import json; print(' '.join(n for n, s in json.load(open('variants.json'))['variants'].items() if '$platform' in s['platforms']))"))
@@ -93,13 +102,24 @@ EOF
 done
 
 # 4. The gate.
-driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1)"
+if [ "$kind" = cuda ]; then
+  driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1)"
+  gpu_name="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || true)"
+else
+  # (an Apple GPU is the GPU tier's gate: every Apple silicon Mac has one, but a VM may have no Metal device)
+  gpu_name="$(system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Chipset Model/ {print $2; exit}')"
+  system_profiler SPDisplaysDataType 2>/dev/null | grep -q 'Metal Support' || gpu_name=""
+fi
 "$envs/localfold-build-${variants[0]}/bin/python" -m pytest tests/test_repo.py -q -p no:cacheprovider
 untested=()
 for v in "${variants[@]}"; do
   tarball="dist/localfold-$version-$v-$platform.tar.gz"
-  min_driver="$(python3 -c "import json; print(json.load(open('variants.json'))['variants']['$v']['min_driver'])")"
-  gpu=(); if [ -n "$driver" ] && [ "$driver" -ge "$min_driver" ]; then gpu=(--gpu); else untested+=("$v"); fi
+  gpu=()
+  if [ "$kind" = cuda ]; then
+    min_driver="$(python3 -c "import json; print(json.load(open('variants.json'))['variants']['$v']['min_driver'])")"
+    if [ -n "$driver" ] && [ "$driver" -ge "$min_driver" ]; then gpu=(--gpu); fi
+  elif [ -n "$gpu_name" ]; then gpu=(--gpu); fi
+  [ ${#gpu[@]} -gt 0 ] || untested+=("$v")
   echo "$v: tarball checks${gpu[*]:+ and GPU checks}"
   PATH="$envs/localfold-build-$v/bin:$PATH" "$envs/localfold-build-$v/bin/python" -m pytest tests -q -p no:cacheprovider \
     --basetemp="build/release-$v" --tarball="$tarball" ${gpu[@]+"${gpu[@]}"}
@@ -107,27 +127,38 @@ done
 
 # 5. Publish.
 # (one sums file a platform: a release gains each platform from the machine that builds it)
-(cd dist && sha256sum localfold-"$version"-*-"$platform".tar.gz > "SHA256SUMS-$platform.txt" && cat "SHA256SUMS-$platform.txt")
-# Each tarball's GPU code, cubin by cubin: what a rebuild of this tag on another machine must match
-# (bash scripts/cubins.sh <rebuilt tarball> <listing>), since the tarballs' own checksums never can.
-for v in "${variants[@]}"; do
-  t="dist/localfold-$version-$v-$platform.tar.gz"
-  PATH="$envs/localfold-build-$v/bin:$PATH" bash scripts/cubins.sh "$t" > "$t.cubins.txt"
-  echo "$t: $(wc -l < "$t.cubins.txt") cubins listed"
-done
+(cd dist && sha256 localfold-"$version"-*-"$platform".tar.gz > "SHA256SUMS-$platform.txt" && cat "SHA256SUMS-$platform.txt")
+assets=(dist/localfold-"$version"-*-"$platform".tar.gz "dist/SHA256SUMS-$platform.txt")
+if [ "$kind" = cuda ]; then
+  # Each tarball's GPU code, cubin by cubin: what a rebuild of this tag on another machine must match
+  # (bash scripts/cubins.sh <rebuilt tarball> <listing>), since the tarballs' own checksums never can.
+  for v in "${variants[@]}"; do
+    t="dist/localfold-$version-$v-$platform.tar.gz"
+    PATH="$envs/localfold-build-$v/bin:$PATH" bash scripts/cubins.sh "$t" > "$t.cubins.txt"
+    echo "$t: $(wc -l < "$t.cubins.txt") cubins listed"
+    assets+=("$t.cubins.txt")
+  done
+  provenance="on ${gpu_name:-no GPU}, driver ${driver:-none}"
+  floor="this machine's driver is below their floor"
+else
+  # Xcode is not pinned by an env file: the release names the clang and SDK the manifest records.
+  toolchain="$(tar -xzOf "dist/localfold-$version-${variants[0]}-$platform.tar.gz" "localfold-$version-${variants[0]}-$platform/manifest.json" \
+    | python3 -c 'import json,sys; t=json.load(sys.stdin)["toolchain"]; print("{clang}, macOS SDK {sdk}, deployment target {deployment_target}".format(**t))')"
+  provenance="on ${gpu_name:-no Apple GPU} (macOS $(sw_vers -productVersion)), with $toolchain"
+  floor="this machine has no Metal device"
+fi
 notes="$(mktemp)"
 {
   awk -v v="$version" '$0 == "## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md
   echo
-  echo "$platform: built and tested from \`${commit:0:12}\` on $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || echo 'no GPU'), driver ${driver:-none}."
-  [ ${#untested[@]} = 0 ] || echo "$platform: not run on a GPU before release (this machine's driver is below their floor): ${untested[*]}."
+  echo "$platform: built and tested from \`${commit:0:12}\` $provenance."
+  [ ${#untested[@]} = 0 ] || echo "$platform: not run on a GPU before release ($floor): ${untested[*]}."
   echo
-  echo "Unpack a tarball as \`<site-packages>/localfold/\` beside the variant's \`nvidia-cublas-cu12\` (see each \`manifest.json\`). The ports are Sergey Ovchinnikov's ([colabfold-cuda](https://github.com/sokrypton/colabfold-cuda)), under the Beerware licence each tarball ships. No model weights are included: they download on first use and keep their authors' terms."
+  echo "Unpack a tarball as \`<site-packages>/localfold/\`: a CUDA variant's beside its \`nvidia-cublas-cu12\` (see each \`manifest.json\`), a Metal one's with nothing beside it. The ports are Sergey Ovchinnikov's ([colabfold-cuda](https://github.com/sokrypton/colabfold-cuda), [colabfold-metal](https://github.com/sokrypton/colabfold-metal)), under the Beerware licence each tarball ships. No model weights are included: they download on first use and keep their authors' terms."
 } > "$notes"
-assets=(dist/localfold-"$version"-*-"$platform".tar.gz dist/localfold-"$version"-*-"$platform".tar.gz.cubins.txt "dist/SHA256SUMS-$platform.txt")
 if [ "$add" = 1 ]; then
   # The release's notes gain this platform's provenance lines; its own text is kept.
-  sed -n '/^linux-[a-z0-9_]*: /p' "$notes" > "$notes.platform"
+  sed -n -E '/^(linux|darwin)-[a-z0-9_]*: /p' "$notes" > "$notes.platform"
   echo "---- added to $tag's notes ----"; cat "$notes.platform"; echo "-------------------------------"
   if [ "$dry_run" = 1 ]; then echo "dry run: not adding $platform to $tag"; exit 0; fi
   gh release upload "$tag" "${assets[@]}"
