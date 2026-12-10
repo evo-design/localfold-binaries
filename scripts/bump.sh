@@ -34,12 +34,17 @@ git fetch -q --tags origin
 ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || { echo "v$version is already tagged" >&2; exit 1; }
 
 if [ -n "$ref" ]; then
-  git -C colabfold-cuda fetch -q origin
+  git -C colabfold-cuda fetch -q --no-recurse-submodules origin
   git -C colabfold-cuda checkout -q --detach "$ref"
-  git submodule update -q --init --recursive colabfold-cuda
+  # (from inside colabfold-cuda: run from here, `git submodule update` would put it back to the pinned commit)
+  git -C colabfold-cuda submodule update -q --init --recursive
   echo "colabfold-cuda -> $(git -C colabfold-cuda log --oneline -1)"
 fi
-cuda="$(git -C colabfold-cuda rev-parse HEAD)"; cpp="$(git -C colabfold-cuda/cpp rev-parse HEAD)"
+cuda="$(git -C colabfold-cuda rev-parse HEAD)"
+if [ -n "$ref" ] && [ "$cuda" != "$(git -C colabfold-cuda rev-parse "$ref^{commit}")" ]; then
+  echo "colabfold-cuda is at ${cuda:0:12}, not $ref" >&2; exit 1
+fi
+cpp="$(git -C colabfold-cuda/cpp rev-parse HEAD)"
 
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 bash scripts/stage_source.sh "$stage/src" || {
