@@ -67,6 +67,9 @@ else
     echo "$tag already exists: a released version is never rebuilt; bump VERSION and CHANGELOG.md (or --add-platform)" >&2; exit 1
   fi
 fi
+# Every submodule at its pin, before anything is built (the repo tier checks both upstreams on every platform).
+bad="$(git submodule status --recursive | grep -v '^ ' || true)"
+[ -z "$bad" ] || { printf '%s\n' "$bad" >&2; echo "a submodule is not at its pin ('-' not initialised, '+' moved): git submodule update --init --recursive" >&2; exit 1; }
 commit="$(git rev-parse HEAD)"
 
 for v in "${variants[@]}"; do
