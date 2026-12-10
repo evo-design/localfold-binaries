@@ -30,7 +30,7 @@ done
 current="$(tr -d '[:space:]' < VERSION)"
 newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)"
 [ "$version" != "$current" ] && [ "$newest" = "$version" ] || { echo "$version is not newer than $current" >&2; exit 1; }
-git fetch -q --tags origin
+git fetch -q --no-recurse-submodules --tags origin
 ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || { echo "v$version is already tagged" >&2; exit 1; }
 
 if [ -n "$ref" ]; then

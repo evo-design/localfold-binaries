@@ -45,7 +45,7 @@ variants=($(python3 -c "import json; print(' '.join(n for n, s in json.load(open
 
 # 1. What is released is exactly a commit on origin/main, and a published version never changes.
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes" >&2; exit 1; }
-git fetch -q origin --tags
+git fetch -q --no-recurse-submodules origin --tags
 if [ "$add" = 1 ]; then
   git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "$tag is not tagged: release it first (without --add-platform)" >&2; exit 1; }
   [ "$(git rev-parse HEAD)" = "$(git rev-parse "$tag^{commit}")" ] || { echo "check out $tag first: git checkout $tag" >&2; exit 1; }
