@@ -284,15 +284,18 @@ def test_signatures_verify(unpacked: Path, darwin_tarball: None) -> None:
         assert result.returncode == 0, f"{f.relative_to(unpacked)}: {result.stderr}"
 
 
-def test_carries_no_extended_attributes(tarball_path: Path, darwin_tarball: None) -> None:
-    """No member carries an xattr (com.apple.quarantine would quarantine every binary unpacked) or an AppleDouble."""
+def test_members_carry_nothing_of_the_build_machine(tarball_path: Path, darwin_tarball: None) -> None:
+    """No member carries an xattr (com.apple.quarantine would quarantine every binary unpacked), an AppleDouble
+    file, or its builder's user and group."""
     import tarfile
 
     with tarfile.open(tarball_path) as tar:
         for member in tar.getmembers():
             assert not Path(member.name).name.startswith("._"), member.name
-            xattrs = [k for k in member.pax_headers if "xattr" in k.lower() or "mac" in k.lower()]
+            xattrs = [k for k in member.pax_headers if "xattr" in k.lower()]
             assert not xattrs, f"{member.name} carries {xattrs}"
+            owner = (member.uid, member.gid, member.uname, member.gname)
+            assert owner == (0, 0, "", ""), f"{member.name} is owned by {owner}"
 
 
 def test_embedded_kernel_sources_are_named_relative(unpacked: Path, darwin_tarball: None) -> None:

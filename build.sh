@@ -155,8 +155,10 @@ if [ "$kind" = cuda ]; then
   tar -C "$work" -czf "$here/dist/$name.tar.gz" "$name"
 else
   # No extended attributes or AppleDouble files: macOS tags new files (com.apple.provenance), and a tarball that
-  # carried a com.apple.quarantine would quarantine every binary unpacked from it.
-  COPYFILE_DISABLE=1 tar -C "$work" --no-xattrs --no-mac-metadata -czf "$here/dist/$name.tar.gz" "$name"
+  # carried a com.apple.quarantine would quarantine every binary unpacked from it. No owner either: the builder's
+  # user name is no one else's business.
+  COPYFILE_DISABLE=1 tar -C "$work" --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname '' --gname '' \
+    -czf "$here/dist/$name.tar.gz" "$name"
 fi
 (cd "$here/dist" && sha256 "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "built dist/$name.tar.gz"
