@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2
+
+- colabfold-cuda `b3b5187eb624`, colabfold-cpp `f7a6a02f043b` (was `d136a12e8f5b` / `cd05bd71cca1`)
+- Upstream's 148 commits since 0.1.1, mostly fixes. Among them: Chai-1 computes ipTM as chai-lab does and
+  frees its pair-track scratch between MSA blocks; cf-af3 frees the confidence heads' chunks between
+  samples, counts a deep alignment against the card's memory, recycles without the graph when short of it,
+  and saves the best seed's embeddings and distogram (not the last's); a missing barrier in two softmax
+  kernels; cf-af2 gives X its own residue type; rfd4p puts C_CRD in the design's frame before refolding,
+  gives simultaneous runs their own work directories and stops when an output can't be written; Boltz-2
+  keeps a modified residue's atoms past the 24th; RF3 resolves symmetric side chains in its confidence
+  stage; cf-ef2 --exact stays float32 when short of room; Helico joins cf-af3's models.
+- `0001-af3-save-pde.patch` rebased onto upstream's error handling around `writeStructure`.
+
 ## 0.1.1
 
 - colabfold-cuda `d136a12e8f5b`, colabfold-cpp `cd05bd71cca1` (unchanged)
