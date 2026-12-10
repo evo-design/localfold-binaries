@@ -28,9 +28,10 @@ A build is for the machine it runs on.
 
 The Metal ports compile their kernels on the Mac they run on, as Metal 3.0 (Metal 4 on macOS 26 and newer), and
 link only the system's libraries, so a `metal` tarball holds no `lib/`. Its binaries carry the linker's ad-hoc
-signature. A tarball fetched with `curl` (or by proto-tools) and unpacked with `tar` runs as it is; one downloaded
-through a browser is quarantined, and macOS then refuses its binaries until `xattr -dr com.apple.quarantine` clears
-the unpacked directory.
+signature, not a Developer ID. A tarball fetched with `curl` (or by proto-tools) and unpacked with `tar` runs as it
+is, since `curl` sets no quarantine. One downloaded through a browser is quarantined, `tar` passes that to every file
+it unpacks, and macOS then stops each binary at its first run for Gatekeeper's prompt. Clear it before the first run,
+`xattr -dr com.apple.quarantine <unpacked dir>`; a binary already stopped once stays stopped, so unpack it again.
 
 Builds are reproducible in their GPU code: two machines building one commit write byte-identical cubins
 (`0002` compiles unsplit, and `build.sh` builds in the fixed `/tmp/localfold-binaries-build/`). The host code
