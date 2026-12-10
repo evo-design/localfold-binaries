@@ -14,6 +14,9 @@
   colabfold-metal too (`--colabfold-metal=<ref>`).
 - `release.sh` builds, tests and publishes from a Mac as from Linux, `--add-platform` included; the tarball tier
   also checks a downloaded tarball from a clone without its submodules, skipping only what reads an upstream checkout.
+- Tarballs record no owner: every member is uid/gid 0 with empty user and group names (0.1.1's and 0.1.2's CUDA
+  tarballs carried their builder's), and the tarball tier checks it on every platform. The CUDA GPU code is
+  unchanged from 0.1.2: a rebuild lists the same cubins.
 
 ## 0.1.2
 

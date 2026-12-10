@@ -284,9 +284,9 @@ def test_signatures_verify(unpacked: Path, darwin_tarball: None) -> None:
         assert result.returncode == 0, f"{f.relative_to(unpacked)}: {result.stderr}"
 
 
-def test_members_carry_nothing_of_the_build_machine(tarball_path: Path, darwin_tarball: None) -> None:
-    """No member carries an xattr (com.apple.quarantine would quarantine every binary unpacked), an AppleDouble
-    file, or its builder's user and group."""
+def test_members_carry_nothing_of_the_build_machine(tarball_path: Path) -> None:
+    """No member, on any platform, carries its builder's user and group, an xattr (com.apple.quarantine would
+    quarantine every binary unpacked) or an AppleDouble file."""
     import tarfile
 
     with tarfile.open(tarball_path) as tar:

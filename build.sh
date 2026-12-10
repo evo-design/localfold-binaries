@@ -152,7 +152,8 @@ manifest = {
 EOF
 
 if [ "$kind" = cuda ]; then
-  tar -C "$work" -czf "$here/dist/$name.tar.gz" "$name"
+  # No owner: the builder's user and group are no one else's business (0.1.x tarballs carried them).
+  tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$here/dist/$name.tar.gz" "$name"
 else
   # No extended attributes or AppleDouble files: macOS tags new files (com.apple.provenance), and a tarball that
   # carried a com.apple.quarantine would quarantine every binary unpacked from it. No owner either: the builder's
